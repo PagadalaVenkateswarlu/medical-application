@@ -1,0 +1,163 @@
+# Deliberately scaled to zero: run and review the schema migration, database
+# grants/RLS, Identity Platform settings, and staging checks before scaling up.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api
+  namespace: __REQUIRED_NAMESPACE__
+  labels:
+    app.kubernetes.io/name: api
+    app.kubernetes.io/part-of: medicine-application
+spec:
+  replicas: 0
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: api
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: api
+    spec:
+      serviceAccountName: api-workload-identity
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: api
+          image: asia-south1-docker.pkg.dev/__REQUIRED_PROJECT_ID__/__REQUIRED_ARTIFACT_REPOSITORY__/api:__REQUIRED_IMAGE_TAG__
+          imagePullPolicy: IfNotPresent
+          envFrom:
+            - configMapRef:
+                name: app-config
+          env:
+            - name: DB_USER_FILE
+              value: /var/run/secrets/database/db-user
+            - name: DB_PASSWORD_FILE
+              value: /var/run/secrets/database/db-password
+            - name: SENDGRID_API_KEY_FILE
+              value: /var/run/secrets/database/sendgrid-api-key
+          ports:
+            - name: http
+              containerPort: 8000
+              protocol: TCP
+          startupProbe:
+            httpGet:
+              path: /health/live
+              port: http
+            periodSeconds: 5
+            failureThreshold: 30
+          readinessProbe:
+            httpGet:
+              path: /health/ready
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /health/live
+              port: http
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 500m
+              memory: 512Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: database-credentials
+              mountPath: /var/run/secrets/database
+              readOnly: true
+            - name: api-tmp
+              mountPath: /tmp
+        - name: cloud-sql-proxy
+          image: gcr.io/cloud-sql-connectors/cloud-sql-proxy:2.18.2
+          imagePullPolicy: IfNotPresent
+          args:
+            - --private-ip
+            - --address=127.0.0.1
+            - --port=5432
+            - --health-check
+            - --http-address=0.0.0.0
+            - --http-port=9801
+            - --structured-logs
+            - __REQUIRED_PROJECT_ID__:asia-south1:__REQUIRED_CLOUD_SQL_INSTANCE__
+          ports:
+            - name: proxy-health
+              containerPort: 9801
+              protocol: TCP
+          startupProbe:
+            httpGet:
+              path: /startup
+              port: proxy-health
+            periodSeconds: 5
+            failureThreshold: 30
+          readinessProbe:
+            httpGet:
+              path: /readiness
+              port: proxy-health
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /liveness
+              port: proxy-health
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 250m
+              memory: 256Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+      volumes:
+        - name: database-credentials
+          csi:
+            driver: secrets-store-gke.csi.k8s.io
+            readOnly: true
+            volumeAttributes:
+              secretProviderClass: api-database-credentials
+        - name: api-tmp
+          emptyDir:
+            sizeLimit: 64Mi
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: api-workload-identity
+  namespace: __REQUIRED_NAMESPACE__
+  annotations:
+    iam.gke.io/gcp-service-account: __REQUIRED_GSA_EMAIL__
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: api
+  namespace: __REQUIRED_NAMESPACE__
+  annotations:
+    cloud.google.com/backend-config: '{"default":"edge-security"}'
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: api
+  ports:
+    - name: http
+      port: 8000
+      targetPort: http
+      protocol: TCP

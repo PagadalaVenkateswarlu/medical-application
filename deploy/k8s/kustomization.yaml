@@ -1,0 +1,14 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - 00-namespace.yaml
+  - 10-config.yaml
+  - 20-secret-manager.yaml
+  - 21-migration-secrets.yaml
+  - 22-retention-secrets.yaml
+  - 30-frontend.yaml
+  - 35-schema-migration.yaml
+  - 40-api.yaml
+  - 45-retention-cronjob.yaml
+  - 49-backend-security.yaml
+  - 50-ingress.yaml

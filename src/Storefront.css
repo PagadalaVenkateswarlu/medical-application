@@ -1,0 +1,1145 @@
+.storefront-page {
+  min-height: 100vh;
+  padding: 0 6vw 40px;
+  background: #f5f8f4;
+  color: #23372c;
+  font-family: inherit;
+}
+
+.storefront-header,
+.storefront-header > div,
+.storefront-store-heading,
+.storefront-admin-heading,
+.storefront-admin-order-heading,
+.storefront-order,
+.storefront-medicine,
+.storefront-medicine-actions,
+.storefront-admin-actions,
+.storefront-chat-form {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.storefront-header {
+  min-height: 76px;
+  border-bottom: 1px solid #dfe8df;
+}
+
+.storefront-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  color: inherit;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.storefront-brand > span:first-child {
+  display: grid;
+  width: 34px;
+  height: 34px;
+  place-items: center;
+  border-radius: 10px;
+  background: #397454;
+  color: white;
+  font-size: 15px;
+}
+
+.storefront-hero {
+  max-width: 760px;
+  padding: 72px 0 36px;
+}
+
+.storefront-eyebrow {
+  margin: 0 0 10px;
+  color: #4a8062;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: .12em;
+}
+
+.storefront-hero h1 {
+  margin: 0;
+  color: #243a2e;
+  font-size: clamp(32px, 5vw, 58px);
+  letter-spacing: -.04em;
+  line-height: 1.08;
+}
+
+.storefront-hero h1 em {
+  color: #4a8062;
+  font-family: Georgia, serif;
+  font-weight: 500;
+}
+
+.storefront-hero > p:not(.storefront-eyebrow) {
+  max-width: 620px;
+  color: #64746a;
+  line-height: 1.6;
+}
+
+.storefront-search {
+  display: grid;
+  grid-template-columns: minmax(180px, 1.2fr) minmax(130px, .8fr) minmax(130px, .6fr) auto;
+  gap: 10px;
+  max-width: 920px;
+  margin-top: 24px;
+}
+
+.storefront-ai-consent {
+  display: flex;
+  max-width: 920px;
+  align-items: flex-start;
+  gap: 10px;
+  margin-top: 13px;
+  color: #64746a;
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.storefront-ai-consent input {
+  width: auto;
+  margin: 3px 0 0;
+  accent-color: #3c7655;
+}
+
+.storefront-ai-consent strong {
+  color: #263b30;
+}
+
+.storefront-ai-consent em {
+  display: block;
+  margin-top: 3px;
+}
+
+.storefront-location-tools {
+  display: flex;
+  max-width: 920px;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin-top: 10px;
+}
+
+.storefront-location-tools small,
+.storefront-coordinate-fields small {
+  flex-basis: 100%;
+  color: #64746a;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.storefront-page input,
+.storefront-page textarea,
+.storefront-page select {
+  width: 100%;
+  min-width: 0;
+  padding: 12px 13px;
+  border: 1px solid #d8e2d9;
+  border-radius: 8px;
+  background: white;
+  color: #263b30;
+  font: inherit;
+  font-size: 14px;
+}
+
+.storefront-page textarea {
+  min-height: 82px;
+  resize: vertical;
+}
+
+.storefront-button {
+  display: inline-flex;
+  min-height: 42px;
+  align-items: center;
+  justify-content: center;
+  padding: 10px 15px;
+  border: 1px solid #3c7655;
+  border-radius: 8px;
+  background: #3c7655;
+  color: white;
+  cursor: pointer;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 650;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.storefront-button.secondary {
+  border-color: #d7e2d9;
+  background: white;
+  color: #3c7655;
+}
+
+.storefront-button.danger {
+  border-color: #f0d7d1;
+  background: white;
+  color: #a33b2c;
+}
+
+.storefront-button:disabled,
+.storefront-medicine-actions button:disabled {
+  cursor: not-allowed;
+  opacity: .5;
+}
+
+.storefront-link {
+  border: 0;
+  background: transparent;
+  color: #3b7554;
+  cursor: pointer;
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+}
+
+.storefront-alert {
+  margin: 12px 0;
+  padding: 12px 14px;
+  border-radius: 8px;
+  background: #e8f3e9;
+  color: #315d40;
+  font-size: 13px;
+}
+
+.storefront-alert.error {
+  background: #fff0ed;
+  color: #9c392c;
+}
+
+.storefront-account,
+.storefront-store,
+.storefront-orders,
+.storefront-admin-order,
+.storefront-empty {
+  margin: 20px 0;
+  padding: 22px;
+  border: 1px solid #e1e9e1;
+  border-radius: 12px;
+  background: white;
+  box-shadow: 0 5px 20px #173a2310;
+}
+
+.storefront-account {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(280px, .75fr);
+  gap: 32px;
+}
+
+.storefront-account h2,
+.storefront-store h2,
+.storefront-orders h2,
+.storefront-admin h2 {
+  margin: 0;
+  color: #263b30;
+  font-size: 22px;
+}
+
+.storefront-account p,
+.storefront-orders > p,
+.storefront-admin-heading p,
+.storefront-admin-order small {
+  color: #66756a;
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.storefront-account form,
+.storefront-admin-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.storefront-account form > label,
+.storefront-admin-settings > label:not(.storefront-consent),
+.storefront-coordinate-fields > label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: #4f6255;
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.storefront-coordinate-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid #e1e9e1;
+  border-radius: 9px;
+  background: #f9fbf9;
+}
+
+.storefront-coordinate-fields > button,
+.storefront-coordinate-fields > small {
+  grid-column: 1 / -1;
+}
+
+.storefront-account form small {
+  color: #77847a;
+  line-height: 1.5;
+}
+
+.storefront-catalog {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 450px), 1fr));
+  align-items: start;
+  gap: 18px;
+}
+
+.storefront-store-heading {
+  align-items: flex-start;
+  margin-bottom: 16px;
+}
+
+.storefront-store-actions,
+.storefront-store-order-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.storefront-store-order-actions {
+  justify-content: flex-end;
+  padding-top: 12px;
+}
+
+.storefront-medicines {
+  display: grid;
+  gap: 8px;
+}
+
+.storefront-no-match {
+  margin: 0;
+  padding: 10px 0;
+  color: #748077;
+  font-size: 13px;
+}
+
+.storefront-store-profile {
+  margin: -8px 0 14px;
+  color: #68786d;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.storefront-store-profile a {
+  color: #3b7554;
+  text-decoration: none;
+}
+
+.storefront-sourcing-request {
+  margin-top: 20px;
+}
+
+.storefront-sourcing-request select {
+  width: 100%;
+}
+
+.storefront-screenshot-tools {
+  display: grid;
+  justify-items: start;
+  gap: 9px;
+}
+
+.storefront-screenshot-tools > small {
+  color: #718076;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.storefront-screenshot-tools label.storefront-button {
+  position: relative;
+  overflow: hidden;
+}
+
+.storefront-screenshot-tools input[type="file"] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  cursor: pointer;
+  opacity: 0;
+}
+
+.storefront-screenshot-preview {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  max-width: 100%;
+}
+
+.storefront-screenshot-preview img,
+.storefront-admin-screenshot img {
+  display: block;
+  max-width: min(100%, 560px);
+  max-height: 360px;
+  object-fit: contain;
+  border: 1px solid #dfe8df;
+  border-radius: 8px;
+}
+
+.storefront-search-empty {
+  grid-column: 1 / -1;
+}
+
+.storefront-search-empty .storefront-eyebrow {
+  margin-bottom: 6px;
+}
+
+.storefront-search-empty h2 {
+  margin: 0;
+  color: #263b30;
+  font-size: 20px;
+}
+
+.storefront-search-empty p:not(.storefront-eyebrow) {
+  max-width: 720px;
+  color: #66756a;
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.storefront-search-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 9px;
+  margin-top: 12px;
+}
+
+.storefront-medicine {
+  padding: 13px 0;
+  border-top: 1px solid #edf1ed;
+}
+
+.storefront-medicine > div:first-child {
+  display: grid;
+  gap: 3px;
+}
+
+.storefront-medicine strong {
+  color: #304538;
+  font-size: 14px;
+}
+
+.storefront-medicine span,
+.storefront-medicine small,
+.storefront-order span,
+.storefront-admin-order-heading span {
+  color: #718076;
+  font-size: 12px;
+}
+
+.storefront-medicine .prescription-note,
+.prescription-note {
+  color: #96621c;
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.storefront-ai-match {
+  color: #3c7655;
+  font-weight: 650;
+}
+
+.storefront-medicine-actions {
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.storefront-medicine-actions button {
+  padding: 8px 10px;
+  border: 1px solid #d5e4d8;
+  border-radius: 7px;
+  background: #f5faf5;
+  color: #3e7654;
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.storefront-consent {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  color: #69776d;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.storefront-consent input {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+  margin: 2px 0 0;
+}
+
+.storefront-order,
+.storefront-admin-order-heading {
+  padding: 12px 0;
+  border-top: 1px solid #edf1ed;
+}
+
+.storefront-order > div,
+.storefront-admin-order-heading > div {
+  display: grid;
+  gap: 5px;
+}
+
+.storefront-status {
+  padding: 6px 9px;
+  border-radius: 20px;
+  background: #f0f3f0;
+  color: #58665c !important;
+  font-size: 11px !important;
+  text-transform: capitalize;
+}
+
+.storefront-status.status-requested,
+.storefront-status.status-reviewing {
+  background: #fff3dc;
+  color: #825c1f !important;
+}
+
+.storefront-status.status-confirmed,
+.storefront-status.status-completed {
+  background: #e7f3e9;
+  color: #346445 !important;
+}
+
+.storefront-status.status-declined {
+  background: #fff0ed;
+  color: #9c392c !important;
+}
+
+.storefront-chat-list {
+  display: grid;
+  max-height: 260px;
+  gap: 8px;
+  overflow: auto;
+  padding: 10px 0;
+}
+
+.storefront-chat-list p {
+  margin: 0;
+  padding: 10px;
+  border-radius: 8px;
+  background: #f1f5f1;
+  color: #394d3f;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.storefront-chat-list p.from-customer {
+  background: #e8f2e9;
+}
+
+.storefront-chat-list p.from-bot {
+  background: #edf2f7;
+  color: #34495c;
+}
+
+.storefront-chat-form input {
+  flex: 1;
+}
+
+.storefront-chat-launcher {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 20;
+  display: inline-flex;
+  min-height: 54px;
+  align-items: center;
+  gap: 10px;
+  padding: 0 20px;
+  border: 0;
+  border-radius: 30px;
+  background: #347452;
+  box-shadow: 0 8px 26px #173a2333;
+  color: #fff;
+  cursor: pointer;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.storefront-chat-launcher span {
+  font-size: 21px;
+  line-height: 1;
+}
+
+.storefront-chat-launcher.is-open {
+  background: #284f3a;
+}
+
+.storefront-chat-widget {
+  position: fixed;
+  right: 24px;
+  bottom: 90px;
+  z-index: 20;
+  display: grid;
+  width: min(390px, calc(100vw - 32px));
+  max-height: min(580px, calc(100vh - 120px));
+  grid-template-rows: auto auto minmax(140px, 1fr) auto auto;
+  overflow: hidden;
+  border: 1px solid #dfe8df;
+  border-radius: 16px;
+  background: #fff;
+  box-shadow: 0 16px 48px #173a2326;
+}
+
+.storefront-chat-widget-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px;
+  background: #347452;
+  color: #fff;
+}
+
+.storefront-chat-widget-heading > div {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.storefront-chat-status-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #a4e1b5;
+  box-shadow: 0 0 0 4px #ffffff20;
+}
+
+.storefront-chat-widget-heading strong,
+.storefront-chat-widget-heading small {
+  display: block;
+}
+
+.storefront-chat-widget-heading small {
+  margin-top: 3px;
+  color: #e0eee4;
+  font-size: 11px;
+}
+
+.storefront-chat-widget-heading button {
+  border: 0;
+  background: transparent;
+  color: #fff;
+  cursor: pointer;
+  font-size: 24px;
+}
+
+.storefront-chat-store {
+  display: grid;
+  gap: 5px;
+  padding: 12px 14px 0;
+  color: #64746a;
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.storefront-chat-store select {
+  width: 100%;
+  padding: 9px;
+  border: 1px solid #d8e2d9;
+  border-radius: 7px;
+  background: white;
+  color: #263b30;
+  font: inherit;
+  font-size: 13px;
+}
+
+.storefront-chat-widget-messages {
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  min-height: 140px;
+  overflow-y: auto;
+  padding: 12px 14px;
+}
+
+.storefront-chat-widget-messages p {
+  margin: 0;
+  padding: 10px;
+  border-radius: 10px;
+  background: #f1f5f1;
+  color: #394d3f;
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.storefront-chat-widget-messages p.from-customer {
+  background: #e8f2e9;
+}
+
+.storefront-chat-widget-messages p.from-bot {
+  background: #edf2f7;
+  color: #34495c;
+}
+
+.storefront-chat-widget-messages strong {
+  display: block;
+  margin-bottom: 3px;
+}
+
+.storefront-chat-widget .storefront-chat-form {
+  padding: 0 14px 10px;
+}
+
+.storefront-chat-widget .storefront-chat-form input {
+  padding: 10px;
+  font-size: 12px;
+}
+
+.storefront-chat-widget .storefront-button {
+  min-height: 40px;
+  padding: 8px 12px;
+}
+
+.storefront-chat-login {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  padding: 0 14px 12px;
+}
+
+.storefront-chat-login p,
+.storefront-chat-widget-note {
+  margin: 0;
+  color: #718076;
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.storefront-chat-widget-note {
+  padding: 0 14px 12px;
+}
+
+.storefront-footer {
+  max-width: 900px;
+  margin: 38px auto 0;
+  color: #748077;
+  font-size: 12px;
+  line-height: 1.6;
+  text-align: center;
+}
+
+.storefront-admin {
+  display: grid;
+  gap: 16px;
+}
+
+.storefront-admin-heading {
+  align-items: flex-start;
+}
+
+.storefront-admin-settings {
+  padding: 18px;
+  border: 1px solid #e1e9e1;
+  border-radius: 12px;
+  background: white;
+}
+
+.storefront-admin-bill-form {
+  display: grid;
+  gap: 10px;
+  margin-top: 16px;
+  padding: 16px;
+  border: 1px solid #e1e9e1;
+  border-radius: 10px;
+  background: #f9fbf9;
+}
+
+.storefront-admin-bill-form h4 {
+  margin: 0;
+  color: #304538;
+}
+
+.storefront-admin-bill-form > label:not(.storefront-consent) {
+  display: grid;
+  gap: 6px;
+  color: #4f6255;
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.storefront-admin-bill-form input,
+.storefront-admin-bill-form textarea {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid #d8e2d9;
+  border-radius: 8px;
+  background: white;
+  color: #263b30;
+  font: inherit;
+}
+
+.storefront-admin-screenshot {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  margin: 12px 0;
+}
+
+.storefront-admin-screenshot a {
+  color: #3b7554;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.storefront-admin-bill {
+  display: grid;
+  gap: 6px;
+  color: #435b49;
+  font-size: 13px;
+}
+
+.storefront-admin h3 {
+  margin: 16px 0 0;
+}
+
+.storefront-admin-order ul {
+  color: #56665b;
+  font-size: 13px;
+  line-height: 1.8;
+}
+
+.storefront-chat-inbox .storefront-chat-list p small {
+  display: block;
+  margin-top: 5px;
+  color: #76847a;
+  font-size: 10px;
+}
+
+.storefront-chat-inbox .storefront-empty a {
+  color: #347452;
+  font-weight: 700;
+}
+
+.storefront-admin-actions {
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  margin-top: 12px;
+}
+
+@media (max-width: 680px) {
+  .storefront-page {
+    padding: 0 18px 30px;
+  }
+
+  .storefront-header {
+    min-height: 64px;
+  }
+
+  .storefront-header > div {
+    gap: 8px;
+  }
+
+  .storefront-header > div > span {
+    max-width: 120px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .storefront-hero {
+    padding-top: 48px;
+  }
+
+  .storefront-search {
+    grid-template-columns: 1fr;
+  }
+
+  .storefront-coordinate-fields {
+    grid-template-columns: 1fr;
+  }
+
+  .storefront-account {
+    grid-template-columns: 1fr;
+    gap: 16px;
+    padding: 18px;
+  }
+
+  .storefront-store,
+  .storefront-orders,
+  .storefront-empty {
+    padding: 16px;
+  }
+
+  .storefront-store-heading,
+  .storefront-admin-heading {
+    flex-direction: column;
+  }
+
+  .storefront-medicine {
+    align-items: flex-start;
+  }
+
+  .storefront-medicine-actions {
+    gap: 6px;
+  }
+
+  .storefront-chat-form {
+    align-items: stretch;
+  }
+
+  .storefront-chat-launcher {
+    right: 16px;
+    bottom: 16px;
+  }
+
+  .storefront-chat-widget {
+    right: 16px;
+    bottom: 82px;
+  }
+}
+
+.storefront-page {
+  width: min(100%, 1520px);
+  min-height: 100dvh;
+  margin-inline: auto;
+  padding: 0 clamp(16px, 5vw, 72px) calc(40px + env(safe-area-inset-bottom));
+  color: #23372c;
+}
+
+.storefront-header {
+  position: sticky;
+  top: 0;
+  z-index: 8;
+  min-height: 72px;
+  background: #f5f8f4ee;
+  backdrop-filter: blur(14px);
+}
+
+.storefront-brand {
+  min-height: 44px;
+  font-size: 15px;
+}
+
+.storefront-hero {
+  max-width: 1040px;
+  padding: clamp(42px, 7vw, 82px) 0 34px;
+}
+
+.storefront-hero > p:not(.storefront-eyebrow) {
+  font-size: 16px;
+}
+
+.storefront-search {
+  max-width: none;
+  gap: 12px;
+}
+
+.storefront-page input,
+.storefront-page textarea,
+.storefront-page select {
+  min-height: 46px;
+  border-color: #cbd9ce;
+  border-radius: 10px;
+  font-size: 15px;
+}
+
+.storefront-page input:focus-visible,
+.storefront-page textarea:focus-visible,
+.storefront-page select:focus-visible,
+.storefront-button:focus-visible,
+.storefront-link:focus-visible {
+  outline: 3px solid #6f9b7c;
+  outline-offset: 2px;
+}
+
+.storefront-button {
+  min-height: 46px;
+  border-radius: 10px;
+  font-size: 14px;
+}
+
+.storefront-privacy-note,
+.storefront-legal-note {
+  color: #596c60;
+  font-size: 13px;
+  line-height: 1.65;
+}
+
+.storefront-privacy-note {
+  max-width: 920px;
+  margin: 12px 0 0;
+}
+
+.storefront-privacy-details {
+  max-width: 920px;
+  margin-top: 12px;
+  padding: 14px 16px;
+  border: 1px solid #dce7de;
+  border-radius: 12px;
+  background: #fff;
+  color: #596c60;
+  font-size: 13px;
+  line-height: 1.65;
+}
+
+.storefront-privacy-details summary {
+  color: #304d3a;
+  cursor: pointer;
+  font-weight: 700;
+}
+
+.storefront-privacy-details p:last-child {
+  margin-bottom: 0;
+}
+
+.storefront-compliance-warning {
+  max-width: 760px;
+  margin: 12px 0;
+  padding: 12px 14px;
+  border: 1px solid #ecd8a8;
+  border-radius: 10px;
+  background: #fff9e9;
+  color: #604d21 !important;
+}
+
+.storefront-compliance-warning a,
+.storefront-legal-note a {
+  color: #276247;
+  font-weight: 700;
+}
+
+.storefront-account,
+.storefront-store,
+.storefront-orders,
+.storefront-admin-order,
+.storefront-empty {
+  padding: clamp(18px, 2.5vw, 28px);
+  border-color: #dce7de;
+  border-radius: 16px;
+  box-shadow: 0 8px 26px #173a230c;
+}
+
+.storefront-account h2,
+.storefront-store h2,
+.storefront-orders h2,
+.storefront-admin h2 {
+  font-size: clamp(20px, 2vw, 25px);
+}
+
+.storefront-account p,
+.storefront-orders > p,
+.storefront-admin-heading p,
+.storefront-admin-order small {
+  font-size: 14px;
+}
+
+.storefront-medicine {
+  gap: 18px;
+  padding-block: 16px;
+}
+
+.storefront-medicine strong {
+  font-size: 15px;
+}
+
+.storefront-medicine span,
+.storefront-medicine small,
+.storefront-order span,
+.storefront-admin-order-heading span {
+  font-size: 13px;
+}
+
+.storefront-legal-note {
+  margin: 28px auto 0;
+  padding: 16px 0 0;
+  border-top: 1px solid #dfe8df;
+}
+
+@media (max-width: 680px) {
+  .storefront-page {
+    padding-inline: 16px;
+  }
+
+  .storefront-header {
+    position: relative;
+    align-items: flex-start;
+    padding-block: 12px;
+  }
+
+  .storefront-header > div {
+    justify-content: flex-end;
+    flex-wrap: wrap;
+  }
+
+  .storefront-header > div > span {
+    display: none;
+  }
+
+  .storefront-brand {
+    font-size: 13px;
+  }
+
+  .storefront-hero {
+    padding-top: 42px;
+  }
+
+  .storefront-hero > p:not(.storefront-eyebrow) {
+    font-size: 15px;
+  }
+
+  .storefront-store-heading {
+    align-items: stretch;
+  }
+
+  .storefront-store-actions {
+    width: 100%;
+  }
+
+  .storefront-store-actions .storefront-button {
+    flex: 1 1 140px;
+    white-space: normal;
+  }
+
+  .storefront-medicine {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .storefront-medicine-actions {
+    align-items: stretch;
+    flex-direction: row;
+    justify-content: space-between;
+  }
+
+  .storefront-medicine-actions button {
+    min-height: 42px;
+    white-space: normal;
+  }
+
+  .storefront-chat-widget {
+    width: min(400px, calc(100vw - 24px));
+    max-height: min(70dvh, 620px);
+  }
+
+  .storefront-privacy-details {
+    padding: 12px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .storefront-page *,
+  .storefront-page *::before,
+  .storefront-page *::after {
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+  }
+}

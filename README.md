@@ -1,0 +1,278 @@
+# Venkateswara Medical Store
+
+React/Vite frontend with Google Cloud Identity Platform and a FastAPI/PostgreSQL API. Identity Platform is the sole end-user authentication service; its compatible Firebase Web/Admin SDKs are client and server libraries, not a separate Firebase project or service. The deployment scaffold targets Google Cloud in Mumbai (`asia-south1`): GKE Autopilot, Cloud SQL for PostgreSQL, Artifact Registry, Secret Manager, and the Cloud SQL Auth Proxy.
+
+**This is deployment scaffolding, not authorization to store real customer or medicine-linked data.** There is no provisioned GCP project, verified production Identity Platform configuration, live PostgreSQL migration, restore test, independent security test, or legal review in this workspace. The backend has no field-level encryption. Customer contact information linked to a medicine sale can reveal health information. Start with synthetic staging data only.
+
+The India/Andhra Pradesh launch checklist is available at [`/compliance.html`](./public/compliance.html). It is informational, not legal advice or proof of licensing; each store and the platform operator must obtain qualified review and required approvals before launch.
+
+## What is implemented
+
+- Identity Platform email/password sign-up and sign-in, email verification, and password recovery. The API independently verifies Identity Platform ID tokens, revoked sessions, email verification, and account roles; MFA is not required by the app.
+- React data access through the authenticated FastAPI API; the browser no longer connects directly to the database.
+- PostgreSQL models for stores, medicines, customers, sales, purchases, privacy requests, staff invitations, public order requests, and store/customer availability messages.
+- A customer catalog at `/shop` with verified customer accounts, city/locality plus six-digit PIN search, owner-managed public shop profiles, consented order requests, order status tracking, and inventory-grounded chat with store-staff follow-up. Customers may opt in to share their current browser location for a one-time search within 25 km; stores with coordinates are sorted by distance, and raw customer coordinates are not saved to their account or database. Optional, customer-opt-in Vertex AI Gemini matching helps with misspelled medicine names, synonyms, and safe store-support questions; replies are fixed server templates, not model-generated medical advice. Manual city/PIN search remains available.
+- Medicine catalog searches use POST request bodies instead of URL query strings to avoid placing medicine terms and PIN codes in browser history and routine URL access logs. Customer and owner pages use responsive layouts; production security headers allow the opt-in geolocation and screenshot-capture flows while blocking third-party fonts.
+- When a medicine has no available local match, customers can search the wider web and send a sourcing request with a captured/uploaded screenshot, quantity, and full delivery details to a selected pharmacy in their region. The selected store's owner inbox checks for new requests every 15 seconds; order-alert email goes to the store's configured notification email or contact email when SendGrid is configured. The pharmacy reviews the request, prepares a manually priced bill with payment instructions, and the customer can download it from their account. No online payment is collected.
+- Tenant ownership predicates in API queries and PostgreSQL row-level security (RLS). Runtime connections must use the non-owner `app_runtime` role; the dedicated `app_retention` role is restricted to the scheduled retention job.
+- Transactional inventory changes, customer consent attestation and notice version, verified-request attestation for customer export/erasure, data exports, contact anonymization, audit history, and a suspended-by-default retention CronJob.
+- Owner-controlled, expiring staff invitations with server-verified Identity Platform custom claims. Staff access is limited to inventory and billing, with customer details and owner-only workspace data withheld by the API.
+- Non-root Docker images, HTTPS GKE Ingress scaffold, Workload Identity service accounts, Secret Manager CSI mounts, one-off migration Job, and Cloud Build image pipeline.
+
+## Accounts and things you must create
+
+You need a Google account with permission to create a project and manage its billing, plus a registered domain whose DNS you can edit. You do **not** need a separate Firebase project or need to paste credentials, passwords, service-account keys, or secret values into chat.
+
+1. **Google account, project, and billing.** Secure your Google account with 2-Step Verification. Sign in at [Google Cloud Console](https://console.cloud.google.com/), [create a project](https://console.cloud.google.com/projectcreate), link an active billing account, and set budget alerts. Budgets alert; they do not cap spending. GKE and Cloud SQL incur ongoing costs; check the [pricing calculator](https://cloud.google.com/products/calculator) before enabling them. Use your own project ID consistently in the commands and deployment placeholders below; do not share an account or create service-account keys.
+   - [Billing account setup](https://cloud.google.com/billing/docs/how-to/manage-billing-account)
+   - [Budgets and alerts](https://cloud.google.com/billing/docs/how-to/budgets)
+2. **A domain name and DNS access.** Register a domain with a registrar (use [ICANN Lookup](https://lookup.icann.org/en) to check registration details), and confirm you can edit its DNS records. Choose the exact production hostname (for example, `store.example.com`) and use that same hostname for Identity Platform authorized domains, the DNS record, and every `__REQUIRED_DOMAIN__` placeholder. Registration and renewal are paid separately. Do not change DNS yet: first reserve the Google global static IP in deployment step 4, then point an `A` record for the chosen hostname to that IP. This scaffold does not configure IPv6 or a `www` hostname, so do not add an `AAAA` record or assume `www` will work.
+3. **Google Cloud resources in that project.** No additional third-party cloud account is required, and the documented Cloud Build workflow does not require GitHub. You will create Identity Platform, Vertex AI, a VPC, Cloud SQL for PostgreSQL, GKE Autopilot, Artifact Registry, Secret Manager secrets, and dedicated IAM identities. These are not created by this code.
+   - [Cloud SQL for PostgreSQL](https://cloud.google.com/sql/docs/postgres)
+   - [GKE Autopilot](https://cloud.google.com/kubernetes-engine/docs/concepts/autopilot-overview)
+   - [Artifact Registry](https://cloud.google.com/artifact-registry/docs)
+   - [Secret Manager](https://cloud.google.com/secret-manager/docs)
+   - [Vertex AI Gemini](https://cloud.google.com/vertex-ai/generative-ai/docs/model-reference/inference)
+   - [Workload Identity Federation for GKE](https://cloud.google.com/kubernetes-engine/docs/how-to/workload-identity)
+   - [Cloud SQL Auth Proxy](https://cloud.google.com/sql/docs/postgres/sql-proxy)
+   - [Cloud Armor security policies](https://cloud.google.com/armor/docs/security-policy-overview)
+   - [Firebase Authentication IAM roles](https://cloud.google.com/iam/docs/roles-permissions/firebaseauth)
+
+## Deployment sequence
+
+### 1. Prepare Identity Platform
+
+In the Google Cloud project, enable Identity Platform and the email/password provider, require verified email, and configure password reset and production email delivery. Do not require multi-factor authentication if users should sign in with email and password only. Add the exact production hostname (without `https://` or a path) to Identity Platform's authorized domains. Register a Web app in that same project and record its public `apiKey`, `authDomain`, `projectId`, and `appId` for the frontend build as `VITE_IDENTITY_PLATFORM_API_KEY`, `VITE_IDENTITY_PLATFORM_AUTH_DOMAIN`, `VITE_IDENTITY_PLATFORM_PROJECT_ID`, and `VITE_IDENTITY_PLATFORM_APP_ID`. These are public client settings from the Identity Platform project, not credentials. The `authDomain` is commonly `<project-id>.firebaseapp.com` and is not automatically the custom website hostname.
+
+Configure sign-up abuse protections and restrict the Identity Platform web API key to the production hostname and required Identity Toolkit APIs where supported. The web config is public client configuration, not an Admin SDK credential. Do not download or use a service-account JSON key: the backend uses Application Default Credentials through Workload Identity.
+
+### 2. Create private network and database
+
+Create a VPC with Private Services Access and private connectivity for Cloud SQL. Create a PostgreSQL instance and database in `asia-south1`; enable automated backups, point-in-time recovery, deletion protection, maintenance windows, and appropriate storage autoscaling. Restrict connectivity to the private VPC. Keep the Cloud SQL Auth Proxy in front of every application/job connection.
+
+Create three separate database login roles:
+
+- `medicine_migrator`: owns schema objects and runs Alembic migrations only.
+- `app_runtime`: used only by the API; it must not own tables, be a superuser, or have `BYPASSRLS`.
+- `app_retention`: used only by the suspended retention CronJob.
+
+Create these users through Cloud SQL's user management. Use unique, generated passwords. Put each role's username and password into separate Secret Manager secrets; grant access only to the matching GKE workload identity. Do not use the migration credentials in the API deployment.
+
+After creating the database, grant the migration role `CONNECT` on the database and `USAGE, CREATE` on the `public` schema. Run the initial schema migration first. Then grant runtime and retention permissions as follows (replace `medicine` with your database name and run as a database administrator). Re-run appropriate grants after adding future tables:
+
+Before migration:
+
+```sql
+GRANT CONNECT ON DATABASE medicine TO medicine_migrator;
+GRANT USAGE, CREATE ON SCHEMA public TO medicine_migrator;
+```
+
+After migration:
+
+```sql
+GRANT CONNECT ON DATABASE medicine TO app_runtime, app_retention;
+GRANT USAGE ON SCHEMA public TO app_runtime, app_retention;
+
+GRANT SELECT, INSERT ON public.stores TO app_runtime;
+GRANT SELECT, INSERT, UPDATE ON public.privacy_settings TO app_runtime;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.medicines TO app_runtime;
+GRANT SELECT, INSERT, UPDATE ON public.customers, public.sales TO app_runtime;
+GRANT SELECT, INSERT ON public.purchases, public.audit_events,
+  public.privacy_request_log TO app_runtime;
+GRANT SELECT, INSERT, UPDATE ON public.workspace_collections TO app_runtime;
+GRANT SELECT, INSERT, UPDATE ON public.staff_invitations TO app_runtime;
+GRANT UPDATE ON public.stores TO app_runtime;
+GRANT SELECT, INSERT, UPDATE ON public.online_orders TO app_runtime;
+GRANT SELECT, INSERT ON public.store_chat_messages TO app_runtime;
+GRANT USAGE, SELECT ON SEQUENCE public.medicines_id_seq,
+  public.customers_id_seq, public.sales_id_seq, public.purchases_id_seq,
+  public.audit_events_id_seq, public.privacy_request_log_id_seq,
+  public.staff_invitations_id_seq, public.online_orders_id_seq,
+  public.store_chat_messages_id_seq TO app_runtime;
+
+GRANT SELECT ON public.stores, public.privacy_settings, public.customers,
+  public.sales, public.purchases TO app_retention;
+GRANT UPDATE ON public.customers, public.sales TO app_retention;
+GRANT DELETE ON public.sales, public.purchases TO app_retention;
+GRANT SELECT, DELETE ON public.online_orders, public.store_chat_messages TO app_retention;
+GRANT INSERT ON public.audit_events TO app_retention;
+GRANT USAGE, SELECT ON SEQUENCE public.audit_events_id_seq TO app_retention;
+```
+
+Do not grant blanket access to all future tables. For every new table, grant only the needed operations to each role and record those grants in a reviewed forward-only migration/release procedure. Keep the application role separate from the migration owner. `FORCE ROW LEVEL SECURITY` does not protect data from database administrators or a database role with owner/superuser/bypass privileges.
+
+### 3. Create IAM identities and secrets
+
+Create separate Google service accounts for the API, migration Job, and retention CronJob. Grant each Cloud SQL Client permission and only the Secret Manager access needed by its role; configure Workload Identity bindings for the matching Kubernetes service accounts. The API GSA needs `roles/firebaseauth.viewer` so the compatible Admin SDK can check Identity Platform token revocation. Staff invitations also require looking up Identity Platform users and changing custom claims to assign or revoke staff; grant only the needed user read/update permissions through a project custom role, rather than the broad Firebase Authentication Admin role. If you enable optional AI matching, grant only the API GSA `roles/aiplatform.user`; the backend uses its Workload Identity credentials and does not use an API key. Do not grant the API permission to read migration or retention secrets. For each of the three accounts, apply the following patterns with its own GSA/KSA/secret names:
+
+```powershell
+gcloud projects add-iam-policy-binding PROJECT_ID `
+  --member="serviceAccount:GSA_EMAIL" `
+  --role="roles/cloudsql.client"
+
+gcloud projects add-iam-policy-binding PROJECT_ID `
+  --member="serviceAccount:API_GSA_EMAIL" `
+  --role="roles/firebaseauth.viewer"
+
+gcloud projects add-iam-policy-binding PROJECT_ID `
+  --member="serviceAccount:API_GSA_EMAIL" `
+  --role="roles/aiplatform.user"
+
+gcloud iam roles create medicineStaffAccess `
+  --project=PROJECT_ID `
+  --title="Medical store staff access management" `
+  --permissions="firebaseauth.users.get,firebaseauth.users.update" `
+  --stage=GA
+
+gcloud projects add-iam-policy-binding PROJECT_ID `
+  --member="serviceAccount:API_GSA_EMAIL" `
+  --role="projects/PROJECT_ID/roles/medicineStaffAccess"
+
+gcloud iam service-accounts add-iam-policy-binding GSA_EMAIL `
+  --project=PROJECT_ID `
+  --role="roles/iam.workloadIdentityUser" `
+  --member="serviceAccount:PROJECT_ID.svc.id.goog[NAMESPACE/KUBERNETES_SERVICE_ACCOUNT]"
+
+gcloud secrets add-iam-policy-binding DATABASE_USERNAME_SECRET `
+  --project=PROJECT_ID `
+  --member="serviceAccount:GSA_EMAIL" `
+  --role="roles/secretmanager.secretAccessor"
+```
+
+Run the secret binding separately for that role's password secret. The API GSA gets only the API DB user/password secrets and SendGrid key; migration and retention GSAs get only their own DB credentials. Grant Artifact Registry Writer to the Cloud Build execution identity on the image repository, and Artifact Registry Reader to the GKE node identity if it does not already have access.
+
+Create Secret Manager secrets for the three database role usernames/passwords and a SendGrid API key for staff/order email notifications. Grant the API GSA access only to its two database credential secrets and the SendGrid secret. Verify the invitation sender domain with SendGrid; `INVITE_FROM_EMAIL` must be an authorized sender. Set the required sender-email and public-domain placeholders in `deploy/k8s/10-config.yaml`. Never put the SendGrid key in a ConfigMap or source control. The Kubernetes templates refer to required secret-name placeholders. Also record your project ID, Cloud SQL instance name, database name, Artifact Registry repository, GKE namespace, and service-account emails for the template placeholders.
+
+### 4. Enable APIs and create infrastructure
+
+Enable the Cloud Build, Cloud SQL Admin, Kubernetes Engine, Artifact Registry, Secret Manager, IAM Service Account Credentials, Compute Engine, Service Networking, and Vertex AI APIs. Grant the Cloud Build execution identity permission to push to the specific Artifact Registry repository. Create that Docker repository and a GKE Autopilot regional cluster in `asia-south1` attached to the VPC. Enable the GKE Secret Manager CSI integration. Configure private nodes/network access, restricted control-plane access, and appropriate cluster logging/monitoring. Create and test a Cloud Armor policy with appropriate WAF and rate-limit rules; the GKE Services reference its name through `__REQUIRED_CLOUD_ARMOR_POLICY__`.
+
+Reserve a **global** static external IP and note both its name and address; the Ingress manifest uses the name. For example, after selecting the correct project with `gcloud config set project PROJECT_ID`:
+
+```powershell
+gcloud compute addresses create medicine-frontend-ip --global
+gcloud compute addresses describe medicine-frontend-ip --global --format="get(address)"
+```
+
+At your DNS provider, create an `A` record for the exact hostname chosen in step 2, pointing to the displayed IP. Wait until DNS resolves to that IP before applying the Ingress manifests. Do not create an `AAAA` record unless you separately configure IPv6 support.
+
+### 5. Build and push images
+
+Install and authenticate the Google Cloud CLI (`gcloud`) and select the project. Build images with Cloud Build from the project root:
+
+```powershell
+gcloud builds submit --config cloudbuild.yaml `
+  --substitutions=_ARTIFACT_REPOSITORY=medicine-images,_IDENTITY_PLATFORM_API_KEY=YOUR_WEB_API_KEY,_IDENTITY_PLATFORM_AUTH_DOMAIN=YOUR_AUTH_DOMAIN,_IDENTITY_PLATFORM_PROJECT_ID=YOUR_PROJECT_ID,_IDENTITY_PLATFORM_APP_ID=YOUR_WEB_APP_ID .
+```
+
+The command runs backend tests/compile checks, frontend lint/build, then pushes both images. Record the unique `BUILD_ID` from the build result; it is the image tag used by the manifests. Identity Platform web values are public, but do not put database credentials or private keys in substitutions.
+
+### 6. Fill deployment placeholders and migrate
+
+In `deploy/k8s/`, replace every `__REQUIRED_...__` placeholder with the values you created. Check that the project/region/instance connection name and DNS name are exact. Confirm GKE Secret Manager CSI and Workload Identity are configured before applying.
+
+Apply the manifests and inspect the migration Job:
+
+```powershell
+kubectl apply -k deploy/k8s
+kubectl logs job/schema-migration -n YOUR_NAMESPACE
+kubectl get jobs,pods -n YOUR_NAMESPACE
+```
+
+After the Job succeeds, run the post-migration runtime/retention grants above as a database administrator (for example through the Cloud SQL Query Editor). Do not start the API unless the schema Job completed successfully and database role grants/RLS have been reviewed. The API Deployment is deliberately set to zero replicas. After successful migration and staging configuration, start one replica first:
+
+```powershell
+kubectl scale deployment/api --replicas=1 -n YOUR_NAMESPACE
+kubectl rollout status deployment/api -n YOUR_NAMESPACE
+```
+
+Wait for the Google-managed certificate and HTTPS Ingress to become active, then test only with synthetic data. Check `kubectl describe managedcertificate frontend-managed-cert -n YOUR_NAMESPACE` and `kubectl describe ingress medicine-application -n YOUR_NAMESPACE`; certificate provisioning can take time and requires the hostname's DNS to point to this Ingress IP. Confirm the Identity Platform authorized domain matches the hostname before testing sign-up. Configure Cloud Armor/WAF and rate limits on the external load balancer before allowing public sign-up; this repository does not implement application-level rate limiting.
+
+### 7. Validate before any real data
+
+- Create two test accounts, verify their emails, and test email/password sign-in, token expiry/revocation, password reset, and account recovery.
+- Verify API requests without a token and with unverified email fail. Confirm a verified email/password token works without an MFA claim. Test every business operation with two owners and confirm neither account can read or mutate the other's data; inspect the database RLS policies and confirm `app_runtime` is not a table owner.
+- Test inventory/sale/purchase concurrency, no-stock rejection, consent gating, customer export/erasure, audit events, and the retention job using disposable records.
+- Configure and perform a backup restore into a separate test instance. Confirm restoration, retention, incident alerting, and account closure procedures.
+- Obtain qualified Indian privacy, pharmacy, accounting, and security review. Confirm applicable DPDP requirements, notices and lawful basis, customer identity verification, record-keeping obligations, vendor contracts/sub-processors, region/data residency, backup retention, incident response, and the handling of medicine-linked customer data.
+
+Do not unsuspend `privacy-retention` until its behavior, legal/accounting retention periods, and backup recovery have been tested. The job starts suspended and will anonymize customer contacts/delete transactions according to each store's settings. Only after approval, enable the schedule:
+
+```powershell
+kubectl patch cronjob privacy-retention -n YOUR_NAMESPACE `
+  --type merge -p '{"spec":{"suspend":false}}'
+```
+
+## Local development
+
+1. Create a non-production Identity Platform project with email/password enabled and MFA not required. Configure email verification.
+2. Create a local PostgreSQL database and connect as its administrator in pgAdmin. Before running Alembic, create the roles that the customer storefront migration grants permissions to:
+
+   ```sql
+   DO $$
+   BEGIN
+       IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'app_runtime') THEN
+           CREATE ROLE app_runtime NOLOGIN;
+       END IF;
+       IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'app_retention') THEN
+           CREATE ROLE app_retention NOLOGIN;
+       END IF;
+   END
+   $$;
+   ```
+
+   These local roles are grant targets only. If you later run the API or retention job using these roles, configure them as login roles with separate strong passwords and apply the documented least-privilege grants. Do not use these local setup instructions for production; provision production roles and credentials as described in the deployment steps.
+3. Copy `.env.example` to `.env.local`; set the Identity Platform web app values in the `VITE_IDENTITY_PLATFORM_*` variables and `VITE_API_BASE_URL=` (leave it blank to use Vite's `/api` proxy). Existing local `VITE_FIREBASE_*` values remain supported as a compatibility fallback; replace them with the Identity Platform names when updating your local configuration.
+4. Open two PowerShell terminals. In terminal 1, start the frontend:
+
+   ```powershell
+   npm ci
+   npm run dev
+   ```
+
+   In terminal 2, configure and start the backend:
+
+   ```powershell
+   py -m pip install -r backend\requirements.txt
+   $env:APP_ENV = "development"
+   $env:GOOGLE_CLOUD_PROJECT = "your-test-project-id"
+   $env:DATABASE_URL = "postgresql+psycopg://local_user:local_password@127.0.0.1:5432/medicine"
+   $env:ALLOWED_ORIGINS = "http://localhost:5173"
+   $env:PYTHONPATH = "backend"
+   alembic -c backend\alembic.ini upgrade head
+   uvicorn app.main:app --app-dir backend --reload
+   ```
+
+Use Application Default Credentials locally with `gcloud auth application-default login`. Never commit `.env.local`, passwords, tokens, or service-account private keys.
+
+### Identity Platform authentication errors
+
+- For `auth/too-many-requests`, stop submitting sign-in, sign-up, password-reset, and verification requests. Identity Platform controls the lockout duration; the app cannot clear or bypass it. Wait for the temporary block to lift before retrying.
+- For an incorrect email/password message, verify the account exists in the configured Identity Platform project, confirm Email/Password is enabled, and use **Forgot password?** if necessary. Accounts created in a different project cannot sign in here.
+- In Google Cloud Console, confirm you are inspecting the same project ID configured as `VITE_IDENTITY_PLATFORM_PROJECT_ID`. Check Identity Platform usage and project configuration for unusual request volume or a mismatched project.
+- Confirm Identity Platform and its email/password provider are enabled, email verification is configured, MFA is not required for password-only access, and the current development or production hostname is an authorized domain.
+- This app no longer enrolls or verifies authenticators and the API accepts verified email/password tokens without an MFA claim. If sign-in returns `auth/multi-factor-auth-required`, the Identity Platform project still requires MFA or the account has an enrolled factor. A project administrator must disable the project requirement and remove any enrolled factor for that account using Identity Platform's supported account-management tools; this code cannot change settings in your Google Cloud project. Also verify the web API key restrictions and authorized hostname.
+- The frontend synchronously prevents overlapping authentication submissions in one browser tab. This reduces accidental duplicate requests but is not a replacement for Identity Platform abuse protections or server-side rate limiting.
+
+### Real account data
+
+The store workspace has no demo or sample-data mode. Signing in requires an Identity Platform account with verified email and email/password credentials, and the workspace loads only from the authenticated API and PostgreSQL. If Identity Platform, the API, or the database is unavailable, the app displays an error instead of substituting sample data. A newly created store account starts with an empty workspace until you add inventory.
+
+## Existing Supabase/local data
+
+This deployment uses a new PostgreSQL schema. It does **not** migrate Supabase records or browser `localStorage`; a new account starts with an empty workspace. Do not apply the historical SQL files under `supabase/migrations/` to Cloud SQL. Before switching an existing live store, arrange a separately reviewed, testable migration/export and reconciliation process.
+
+## Security boundaries and open work
+
+- RLS protects tenant rows in PostgreSQL only when the runtime account is a non-owner, non-superuser role without `BYPASSRLS`; the API sets transaction-local `app.user_id` from the verified Identity Platform UID. Retention uses its separate account/policy.
+- Customer contact, address, order, and chat data are not application-encrypted. Cloud SQL managed encryption at rest and encrypted proxy transport are not a substitute for field-level encryption, key lifecycle controls, or legal review.
+- Customer consent is an operator attestation and stored timestamp/version, not proof that a customer understood or agreed. Identity verification for customer requests is also an operator attestation. Do not treat these checkboxes as automatic legal compliance.
+- Owners must add their shop's six-digit PIN code to the storefront profile for regional discovery. Update existing owner profiles after applying the latest database migration.
+- Customer order requests are not a checkout: there is no payment capture, stock reservation, delivery scheduling, email invoice delivery, or customer data deletion workflow. Screenshots are stored with the private order record and shown only in the customer's and assigned store's authorized order views. Prescription uploads and automated pharmacist verification are not enabled; a responsible pharmacist must review eligible requests before confirming. Set and review medicine prescription flags accurately.
+- Optional AI matching requires explicit customer opt-in and a verified customer account. Search/chat text plus up to 250 public catalog names are sent to the configured Vertex AI Gemini regional endpoint; no customer email, address, or order fields are included. The model can only return allowlisted local medicine IDs or a safe support-intent label; the server builds fixed responses from store data. Known medical-advice/symptom keywords are skipped, but keyword filtering is not complete moderation. Do not enter symptoms, diagnoses, or personal details. AI never recommends medicines or provides diagnosis, treatment, or dosing advice.
+- Vertex AI use may incur charges. Configure quotas, budgets, and Cloud Armor rate limits before public use; budget alerts are not spending caps. Selecting `asia-south1` is not a guarantee of data residency or in-region processing. Review current Vertex AI terms, data controls, model availability, and legal requirements before processing customer data. A production GCP project and Vertex configuration have not been verified from this workspace.
+- Nearby pharmacy search requires each participating owner to save the store's latitude and longitude in its public profile. Owners can capture the current device location or enter coordinates manually. Nearby searches include only participating stores with coordinates in the selected 25 km radius; stores without coordinates remain discoverable by city and PIN. Customer coordinates are sent only in the nearby-search POST request and are not written to the application database; as with any web request, hosting/network observability may process request metadata.
+- Email notifications contain no customer/order details; the owner dashboard contains the request details. Storefront/chat retention uses the configured customer-retention period when the scheduled job is enabled. Keep the CronJob disabled until its behavior and legal retention settings have been reviewed.
+- There is no self-service account deletion, tamper-proof external audit, or application-level API rate limit. An admin/database operator can access or alter data. Apply Cloud Armor and Identity Platform abuse protections, and complete qualified legal/security review before public launch.
+- No production Cloud project, live Google identity flows, PostgreSQL migration/integration test, independent penetration test, or legal certification has been performed. Complete staging, restore, monitoring, Cloud Armor, incident-response, and professional review before entering real data.
+- No production Cloud project, live Google identity flows, PostgreSQL migration/integration test, independent penetration test, or legal certification has been performed. Complete staging, restore, monitoring, Cloud Armor, incident-response, and professional review before entering real data.

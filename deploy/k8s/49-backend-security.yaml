@@ -1,0 +1,12 @@
+apiVersion: cloud.google.com/v1
+kind: BackendConfig
+metadata:
+  name: edge-security
+  namespace: __REQUIRED_NAMESPACE__
+spec:
+  securityPolicy:
+    name: __REQUIRED_CLOUD_ARMOR_POLICY__
+  timeoutSec: 30
+  logging:
+    enable: true
+    sampleRate: 1.0

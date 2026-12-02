@@ -1,0 +1,11 @@
+# Template gate: replace this invalid DNS label before applying any manifests.
+# Use a dedicated namespace; do not deploy into default.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: __REQUIRED_NAMESPACE__
+  labels:
+    app.kubernetes.io/part-of: medicine-application
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted

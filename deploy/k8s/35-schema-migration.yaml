@@ -1,0 +1,108 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: schema-migration
+  namespace: __REQUIRED_NAMESPACE__
+  labels:
+    app.kubernetes.io/part-of: medicine-application
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 604800
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: schema-migration
+    spec:
+      restartPolicy: Never
+      serviceAccountName: migration-workload-identity
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: cloud-sql-proxy
+          image: gcr.io/cloud-sql-connectors/cloud-sql-proxy:2.18.2
+          args:
+            - --private-ip
+            - --address=127.0.0.1
+            - --port=5432
+            - --health-check
+            - --http-address=127.0.0.1
+            - --http-port=9801
+            - --structured-logs
+            - __REQUIRED_PROJECT_ID__:asia-south1:__REQUIRED_CLOUD_SQL_INSTANCE__
+          restartPolicy: Always
+          startupProbe:
+            httpGet:
+              path: /startup
+              port: 9801
+            periodSeconds: 5
+            failureThreshold: 30
+          readinessProbe:
+            httpGet:
+              path: /readiness
+              port: 9801
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 250m
+              memory: 256Mi
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+      containers:
+        - name: migration
+          image: asia-south1-docker.pkg.dev/__REQUIRED_PROJECT_ID__/__REQUIRED_ARTIFACT_REPOSITORY__/api:__REQUIRED_IMAGE_TAG__
+          imagePullPolicy: IfNotPresent
+          command: ["alembic", "-c", "/app/alembic.ini", "upgrade", "head"]
+          envFrom:
+            - configMapRef:
+                name: app-config
+          env:
+            - name: DB_USER_FILE
+              value: /var/run/secrets/database/db-user
+            - name: DB_PASSWORD_FILE
+              value: /var/run/secrets/database/db-password
+          volumeMounts:
+            - name: database-credentials
+              mountPath: /var/run/secrets/database
+              readOnly: true
+          resources:
+            requests:
+              cpu: 250m
+              memory: 256Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+      volumes:
+        - name: database-credentials
+          csi:
+            driver: secrets-store-gke.csi.k8s.io
+            readOnly: true
+            volumeAttributes:
+              secretProviderClass: migration-database-credentials
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: migration-workload-identity
+  namespace: __REQUIRED_NAMESPACE__
+  annotations:
+    iam.gke.io/gcp-service-account: __REQUIRED_MIGRATION_GSA_EMAIL__

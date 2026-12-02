@@ -1,0 +1,40 @@
+# GKE external Ingress provisions HTTPS with a Google-managed certificate.
+# The referenced global address and DNS record must be provisioned first.
+apiVersion: networking.gke.io/v1
+kind: ManagedCertificate
+metadata:
+  name: frontend-managed-cert
+  namespace: __REQUIRED_NAMESPACE__
+spec:
+  domains:
+    - __REQUIRED_DOMAIN__
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: medicine-application
+  namespace: __REQUIRED_NAMESPACE__
+  annotations:
+    kubernetes.io/ingress.class: gce
+    kubernetes.io/ingress.allow-http: "false"
+    kubernetes.io/ingress.global-static-ip-name: __REQUIRED_GLOBAL_IP_NAME__
+    networking.gke.io/managed-certificates: frontend-managed-cert
+spec:
+  rules:
+    - host: __REQUIRED_DOMAIN__
+      http:
+        paths:
+          - path: /api
+            pathType: Prefix
+            backend:
+              service:
+                name: api
+                port:
+                  number: 8000
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: frontend
+                port:
+                  number: 80

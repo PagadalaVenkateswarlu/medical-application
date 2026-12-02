@@ -1,0 +1,1 @@
+"""Venkateswara Medical Store API."""

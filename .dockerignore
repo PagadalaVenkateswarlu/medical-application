@@ -1,0 +1,21 @@
+# Frontend build context
+.git
+.gitignore
+.dockerignore
+node_modules
+dist
+dist-ssr
+coverage
+*.log
+.env
+.env.*
+!.env.example
+backend
+supabase
+README*
+*.md
+.vscode
+.idea
+*.local
+__pycache__
+*.py[cod]
