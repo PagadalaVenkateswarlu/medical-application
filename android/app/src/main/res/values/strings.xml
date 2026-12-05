@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Venkateswara Medical Store</string>
+    <string name="title_activity_main">Venkateswara Medical Store</string>
+    <string name="package_name">com.venkateswaramedicalstore.app</string>
+    <string name="custom_url_scheme">com.venkateswaramedicalstore.app</string>
+</resources>

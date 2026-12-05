@@ -12,7 +12,9 @@ import math
 import secrets
 import urllib.error
 import urllib.request
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
+from difflib import SequenceMatcher
 from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -44,6 +46,7 @@ from app.models import (
     StoreChatMessage,
     WorkspaceCollection,
 )
+from app.permissions import DEFAULT_STAFF_PERMISSIONS, STAFF_PERMISSION_KEYS
 from app.vertex_ai import VertexAIError, match_catalog_ids, match_catalog_request
 
 APP_ENV = os.environ.get("APP_ENV", "production").lower()
@@ -110,6 +113,40 @@ class WorkspaceCollectionInput(BaseModel):
     payload: list[dict[str, Any]] = Field(max_length=10000)
 
 
+class MedicineLabelInformationInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    uses: str = Field(min_length=1, max_length=3000)
+    precautions: str = Field(min_length=1, max_length=3000)
+    side_effects: str = Field(min_length=1, max_length=3000)
+    source_title: str = Field(min_length=1, max_length=200)
+    source_url: str = Field(min_length=1, max_length=2048)
+    reviewer_name: str = Field(min_length=1, max_length=120)
+    pharmacist_review_confirmed: bool = False
+
+    @field_validator("uses", "precautions", "side_effects", "source_title", "reviewer_name")
+    @classmethod
+    def strip_required_text(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("This field cannot be blank.")
+        return value
+
+    @field_validator("source_url")
+    @classmethod
+    def require_https_source(cls, value: str) -> str:
+        value = value.strip()
+        parsed = urlsplit(value)
+        if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
+            raise ValueError("Use a secure HTTPS link to the official manufacturer package insert.")
+        return value
+
+    @model_validator(mode="after")
+    def require_pharmacist_review(self) -> "MedicineLabelInformationInput":
+        if not self.pharmacist_review_confirmed:
+            raise ValueError("A responsible pharmacist must review this information before it can be saved.")
+        return self
+
+
 class MedicineInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: str = Field(min_length=1, max_length=160)
@@ -125,6 +162,7 @@ class MedicineInput(BaseModel):
     tone: str = Field(default="mint", max_length=32)
     public_listed: bool = False
     prescription_required: bool = False
+    label_information: MedicineLabelInformationInput | None = None
 
     @field_validator("name")
     @classmethod
@@ -144,6 +182,7 @@ class TransactionInput(BaseModel):
     customer: str | None = Field(default=None, max_length=100)
     phone: str | None = Field(default=None, max_length=32)
     customerConsent: bool = False
+    pharmacistReviewCompleted: bool = False
 
 
 class PrivacySettingsInput(BaseModel):
@@ -174,6 +213,10 @@ class CustomerRequestInput(BaseModel):
 class StaffInvitationInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     email: str = Field(min_length=3, max_length=254)
+    permissions: list[Literal["inventory", "sales"]] = Field(
+        default_factory=lambda: list(DEFAULT_STAFF_PERMISSIONS),
+        max_length=len(STAFF_PERMISSION_KEYS),
+    )
 
     @field_validator("email")
     @classmethod
@@ -182,6 +225,27 @@ class StaffInvitationInput(BaseModel):
         if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", value):
             raise ValueError("Enter a valid staff email address.")
         return value
+
+    @field_validator("permissions")
+    @classmethod
+    def normalize_permissions(cls, value: list[str]) -> list[str]:
+        if len(value) != len(set(value)):
+            raise ValueError("Staff permissions must not contain duplicates.")
+        return [permission for permission in DEFAULT_STAFF_PERMISSIONS if permission in value]
+
+
+class StaffPermissionsInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    permissions: list[Literal["inventory", "sales"]] = Field(
+        max_length=len(STAFF_PERMISSION_KEYS)
+    )
+
+    @field_validator("permissions")
+    @classmethod
+    def normalize_permissions(cls, value: list[str]) -> list[str]:
+        if len(value) != len(set(value)):
+            raise ValueError("Staff permissions must not contain duplicates.")
+        return [permission for permission in DEFAULT_STAFF_PERMISSIONS if permission in value]
 
 
 class StaffInvitationAcceptance(BaseModel):
@@ -239,7 +303,7 @@ class SourcingOrderInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     store_id: str = Field(min_length=1, max_length=128)
     region: str = Field(min_length=2, max_length=120)
-    region_postal_code: str = Field(min_length=6, max_length=6)
+    region_postal_code: str | None = Field(default=None, min_length=6, max_length=6)
     customer_name: str = Field(min_length=1, max_length=100)
     customer_phone: str = Field(min_length=7, max_length=32)
     delivery_address: str = Field(min_length=8, max_length=600)
@@ -258,7 +322,9 @@ class SourcingOrderInput(BaseModel):
 
     @field_validator("region_postal_code")
     @classmethod
-    def validate_region_postal_code(cls, value: str) -> str:
+    def validate_region_postal_code(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
         value = value.strip()
         if not re.fullmatch(r"[1-9][0-9]{5}", value):
             raise ValueError("Enter a valid six-digit Indian PIN code.")
@@ -296,7 +362,7 @@ class PublicOrderInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     store_id: str = Field(min_length=1, max_length=128)
     region: str = Field(min_length=2, max_length=120)
-    region_postal_code: str = Field(min_length=6, max_length=6)
+    region_postal_code: str | None = Field(default=None, min_length=6, max_length=6)
     customer_name: str = Field(min_length=1, max_length=100)
     customer_phone: str = Field(min_length=7, max_length=32)
     delivery_address: str = Field(min_length=8, max_length=600)
@@ -313,7 +379,9 @@ class PublicOrderInput(BaseModel):
 
     @field_validator("region_postal_code")
     @classmethod
-    def validate_region_postal_code(cls, value: str) -> str:
+    def validate_region_postal_code(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
         value = value.strip()
         if not re.fullmatch(r"[1-9][0-9]{5}", value):
             raise ValueError("Enter a valid six-digit Indian PIN code.")
@@ -385,6 +453,29 @@ class PublicCatalogSearchInput(BaseModel):
     @classmethod
     def strip_search_fields(cls, value: Any) -> Any:
         return value.strip() if isinstance(value, str) else value
+
+
+class PublicMedicineSuggestionsInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    query: str = Field(min_length=2, max_length=100)
+    region: str = Field(default="", max_length=120)
+    latitude: float | None = Field(default=None, ge=-90, le=90)
+    longitude: float | None = Field(default=None, ge=-180, le=180)
+
+    @field_validator("query", "region", mode="before")
+    @classmethod
+    def strip_suggestion_fields(cls, value: Any) -> Any:
+        return value.strip() if isinstance(value, str) else value
+
+    @model_validator(mode="after")
+    def require_search_location(self) -> "PublicMedicineSuggestionsInput":
+        if sum(character.isalnum() for character in self.query) < 2:
+            raise ValueError("Enter at least two letters or numbers.")
+        if (self.latitude is None) != (self.longitude is None):
+            raise ValueError("Choose a complete map location.")
+        if self.latitude is None and len(self.region) < 2:
+            raise ValueError("Choose a city, locality, or nearby map location first.")
+        return self
 
 
 class OwnerChatReplyInput(BaseModel):
@@ -475,10 +566,21 @@ def _send_staff_invitation(email: str, token: str) -> None:
         raise HTTPException(status_code=502, detail="Invitation email could not be delivered.") from error
     except urllib.error.URLError as error:
         raise HTTPException(status_code=502, detail="Invitation email service is temporarily unavailable.") from error
+    except TimeoutError as error:
+        raise HTTPException(status_code=502, detail="Invitation email service is temporarily unavailable.") from error
 
 
-def _jsonable_medicine(row: Medicine) -> dict[str, Any]:
+def _build_label_information(
+    information: MedicineLabelInformationInput,
+) -> dict[str, str]:
     return {
+        **information.model_dump(exclude={"pharmacist_review_confirmed"}),
+        "reviewed_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+def _jsonable_medicine(row: Medicine, *, include_sales: bool = True) -> dict[str, Any]:
+    value = {
         "id": int(row.id),
         "name": row.name,
         "generic": row.generic,
@@ -487,13 +589,38 @@ def _jsonable_medicine(row: Medicine) -> dict[str, Any]:
         "category": row.category,
         "stock": row.stock,
         "price": float(row.price),
-        "sales": row.sales,
         "expiry": row.expiry,
         "icon": row.icon,
         "tone": row.tone,
         "public_listed": row.public_listed,
         "prescription_required": row.prescription_required,
+        "label_information": getattr(row, "label_information", None),
     }
+    if include_sales:
+        value["sales"] = row.sales
+    return value
+
+
+def _public_label_information(value: Any) -> dict[str, Any] | None:
+    if not isinstance(value, dict) or not value.get("reviewed_at"):
+        return None
+    fields = (
+        "uses",
+        "precautions",
+        "side_effects",
+        "source_title",
+        "source_url",
+        "reviewed_at",
+    )
+    if any(not isinstance(value.get(field), str) or not value[field].strip() for field in fields):
+        return None
+    try:
+        source = urlsplit(value["source_url"])
+    except ValueError:
+        return None
+    if source.scheme != "https" or not source.hostname or source.username or source.password:
+        return None
+    return {field: value[field] for field in fields}
 
 
 def _jsonable_transaction(
@@ -563,23 +690,73 @@ def _ensure_store(db: Session, user: AuthenticatedUser) -> Store:
     return store
 
 
-def _staff_workspace_data(data: dict[str, Any]) -> dict[str, Any]:
-    sales = []
-    for row in data["sales"]:
-        safe_row = dict(row)
-        for field in (
-            "customer",
-            "phone",
-            "customerConsent",
-            "customerConsentAt",
-            "customerConsentNoticeVersion",
-        ):
-            safe_row.pop(field, None)
-        sales.append(safe_row)
+def _staff_permissions_for_user(db: Session, user: AuthenticatedUser) -> tuple[str, ...]:
+    if user.role != "staff":
+        return ()
+    permissions: Any = user.staff_permissions
+    if permissions is None:
+        actor_uid = user.actor_uid
+        if not actor_uid:
+            raise HTTPException(status_code=403, detail="This staff account has no active store assignment.")
+        invitation = db.scalar(
+            select(StaffInvitation)
+            .where(
+                StaffInvitation.owner_id == user.uid,
+                StaffInvitation.accepted_by == actor_uid,
+                StaffInvitation.accepted_at.is_not(None),
+                StaffInvitation.revoked_at.is_(None),
+            )
+            .order_by(StaffInvitation.accepted_at.desc())
+            .limit(1)
+            .with_for_update(read=True)
+        )
+        if invitation is None:
+            raise HTTPException(status_code=403, detail="This staff account has no active store assignment.")
+        permissions = invitation.permissions
+    if not isinstance(permissions, (list, tuple, set, frozenset)):
+        raise HTTPException(status_code=503, detail="Staff access settings are invalid.")
+    if any(
+        not isinstance(permission, str) or permission not in STAFF_PERMISSION_KEYS
+        for permission in permissions
+    ):
+        raise HTTPException(status_code=503, detail="Staff access settings are invalid.")
+    return tuple(permission for permission in DEFAULT_STAFF_PERMISSIONS if permission in permissions)
+
+
+def require_staff_permission(permission: str):
+    if permission not in STAFF_PERMISSION_KEYS:
+        raise ValueError(f"Unknown staff permission: {permission}")
+
+    def authorize(
+        user: AuthenticatedUser = Depends(get_current_user),
+        db: Session = Depends(get_tenant_db),
+    ) -> AuthenticatedUser:
+        if user.role == "owner":
+            return user
+        if user.role != "staff":
+            raise HTTPException(status_code=403, detail="A store account is required.")
+        permissions = _staff_permissions_for_user(db, user)
+        if permission not in permissions:
+            raise HTTPException(status_code=403, detail="The store owner has not granted this access.")
+        return replace(user, staff_permissions=permissions)
+
+    return authorize
+
+
+def _staff_workspace_data(
+    data: dict[str, Any], permissions: tuple[str, ...]
+) -> dict[str, Any]:
+    medicines = data["medicines"]
+    if "inventory" not in permissions:
+        medicines = [
+            medicine
+            for medicine in medicines
+            if medicine.get("stock", 0) > 0 and not medicine.get("prescription_required")
+        ]
     return {
-        "medicines": data["medicines"],
-        "sales": sales,
-        "purchases": data["purchases"],
+        "medicines": medicines,
+        "sales": [],
+        "purchases": [],
     }
 
 
@@ -658,6 +835,33 @@ def search_public_catalog(
     )
 
 
+@app.post("/api/public/catalog/suggestions")
+def suggest_public_medicines(
+    body: PublicMedicineSuggestionsInput,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    stores = _public_stores_for_search(
+        db=db,
+        region=body.region,
+        postal_code="",
+        latitude=body.latitude,
+        longitude=body.longitude,
+    )
+    if not stores:
+        return {"suggestions": [], "correction": None}
+
+    medicines = db.scalars(
+        select(Medicine)
+        .where(
+            Medicine.owner_id.in_([store.id for store in stores]),
+            Medicine.public_listed.is_(True),
+        )
+        .order_by(Medicine.name)
+        .limit(1000)
+    ).all()
+    return _rank_public_medicine_suggestions(body.query, medicines)
+
+
 def get_public_catalog(
     query: str = "",
     region: str = "",
@@ -706,32 +910,16 @@ def _haversine_km(latitude: float, longitude: float, store_latitude: float, stor
     return 6371.0 * 2 * math.asin(math.sqrt(min(1.0, haversine)))
 
 
-def _search_public_catalog(
+def _public_stores_for_search(
     *,
-    query: str,
+    db: Session,
     region: str,
     postal_code: str,
-    ai_assist: bool,
-    db: Session,
-    user: AuthenticatedUser | None,
-    latitude: float | None = None,
-    longitude: float | None = None,
-) -> list[dict[str, Any]]:
-    nearby = latitude is not None and longitude is not None
-    normalized_region = region.strip()
-    normalized_postal_code = postal_code.strip()
-    if normalized_region and len(normalized_region) < 2:
-        raise HTTPException(status_code=422, detail="Enter a city, locality, or region name.")
-    if normalized_postal_code and not re.fullmatch(r"[1-9][0-9]{5}", normalized_postal_code):
-        raise HTTPException(status_code=422, detail="Enter a valid six-digit Indian PIN code.")
-    if not nearby and bool(normalized_region) != bool(normalized_postal_code):
-        raise HTTPException(status_code=422, detail="Search using both a region and six-digit PIN code.")
-    if ai_assist and (user is None or user.role != "customer"):
-        raise HTTPException(
-            status_code=401 if user is None else 403,
-            detail="Sign in with a verified customer account to use AI-assisted search.",
-        )
+    latitude: float | None,
+    longitude: float | None,
+) -> list[Store]:
     stores_query = select(Store).where(Store.public_storefront_enabled.is_(True))
+    nearby = latitude is not None and longitude is not None
     if nearby:
         latitude_radians = func.radians(latitude)
         store_latitude_radians = func.radians(Store.latitude)
@@ -773,12 +961,135 @@ def _search_public_catalog(
                 store.store_name,
             )
         )
-    else:
-        if normalized_region:
-            stores_query = stores_query.where(func.lower(Store.region) == normalized_region.casefold())
-        if normalized_postal_code:
-            stores_query = stores_query.where(Store.postal_code == normalized_postal_code)
-        stores = db.scalars(stores_query.order_by(Store.store_name).limit(100)).all()
+        return stores
+
+    if region:
+        stores_query = stores_query.where(func.lower(Store.region) == region.casefold())
+    if postal_code:
+        stores_query = stores_query.where(Store.postal_code == postal_code)
+    return db.scalars(stores_query.order_by(Store.store_name).limit(100)).all()
+
+
+def _normalize_medicine_match(value: str) -> str:
+    return "".join(character for character in value.casefold() if character.isalnum())
+
+
+def _rank_public_medicine_suggestions(
+    query: str,
+    medicines: list[Medicine],
+) -> dict[str, Any]:
+    normalized_query = _normalize_medicine_match(query)
+    ranked: dict[str, tuple[int, float, str]] = {}
+    fuzzy_candidates = []
+    for medicine in medicines:
+        name = medicine.name.strip()
+        normalized_name = _normalize_medicine_match(name)
+        if not normalized_name:
+            continue
+        fields = [
+            name,
+            getattr(medicine, "generic", ""),
+            getattr(medicine, "brand", ""),
+        ]
+        normalized_fields = [
+            _normalize_medicine_match(value or "") for value in fields
+        ]
+        if normalized_query == normalized_name:
+            rank = (0, 1.0)
+        elif normalized_name.startswith(normalized_query):
+            rank = (1, 1.0)
+        elif any(value.startswith(normalized_query) for value in normalized_fields):
+            rank = (2, 1.0)
+        elif any(normalized_query in value for value in normalized_fields):
+            rank = (3, 1.0)
+        elif len(normalized_query) >= 5:
+            fuzzy_candidates.append((name, normalized_name, fields, normalized_fields))
+            continue
+        else:
+            continue
+
+        current = ranked.get(normalized_name)
+        candidate = (rank[0], rank[1], name)
+        if current is None or (rank[0], -rank[1], name) < (
+            current[0],
+            -current[1],
+            current[2],
+        ):
+            ranked[normalized_name] = candidate
+
+    if not ranked:
+        for name, normalized_name, fields, normalized_fields in fuzzy_candidates:
+            tokens = {
+                token.casefold()
+                for value in fields
+                for token in re.findall(r"[^\W_]+", value or "")
+            }
+            tokens.update(value for value in normalized_fields if value)
+            similarity = max(
+                (
+                    SequenceMatcher(None, normalized_query, token).ratio()
+                    for token in tokens
+                    if len(token) >= 5
+                ),
+                default=0.0,
+            )
+            if similarity >= 0.82:
+                current = ranked.get(normalized_name)
+                candidate = (4, similarity, name)
+                if current is None or (-similarity, name) < (
+                    -current[1],
+                    current[2],
+                ):
+                    ranked[normalized_name] = candidate
+
+    ordered = sorted(
+        ranked.values(),
+        key=lambda item: (item[0], -item[1], item[2].casefold()),
+    )
+    fuzzy = [item for item in ordered if item[0] == 4]
+    correction = None
+    if fuzzy and fuzzy[0][1] >= 0.88:
+        runner_up_score = fuzzy[1][1] if len(fuzzy) > 1 else 0.0
+        if fuzzy[0][1] - runner_up_score >= 0.05:
+            correction = fuzzy[0][2]
+    return {
+        "suggestions": [item[2] for item in ordered[:10]],
+        "correction": correction,
+    }
+
+
+def _search_public_catalog(
+    *,
+    query: str,
+    region: str,
+    postal_code: str,
+    ai_assist: bool,
+    db: Session,
+    user: AuthenticatedUser | None,
+    latitude: float | None = None,
+    longitude: float | None = None,
+) -> list[dict[str, Any]]:
+    nearby = latitude is not None and longitude is not None
+    normalized_region = region.strip()
+    normalized_postal_code = postal_code.strip()
+    if normalized_region and len(normalized_region) < 2:
+        raise HTTPException(status_code=422, detail="Enter a city, locality, or region name.")
+    if normalized_postal_code and not re.fullmatch(r"[1-9][0-9]{5}", normalized_postal_code):
+        raise HTTPException(status_code=422, detail="Enter a valid six-digit Indian PIN code.")
+    if not nearby and normalized_postal_code and not normalized_region:
+        raise HTTPException(status_code=422, detail="Choose a city or locality when filtering by PIN code.")
+    if ai_assist and (user is None or user.role != "customer"):
+        raise HTTPException(
+            status_code=401 if user is None else 403,
+            detail="Sign in with a verified customer account to use AI-assisted search.",
+        )
+    stores = _public_stores_for_search(
+        db=db,
+        region=normalized_region,
+        postal_code=normalized_postal_code,
+        latitude=latitude,
+        longitude=longitude,
+    )
     if not stores:
         return []
     store_ids = [store.id for store in stores]
@@ -795,7 +1106,11 @@ def _search_public_catalog(
             | Medicine.brand.ilike(pattern)
             | Medicine.company.ilike(pattern)
         )
-    medicines = db.scalars(medicines_query.order_by(Medicine.name).limit(1000)).all()
+    medicines = (
+        db.scalars(medicines_query.order_by(Medicine.name).limit(1000)).all()
+        if search
+        else []
+    )
     ai_matched_ids: set[int] = set()
     if search and ai_assist and not medicines and not _is_medical_advice_request(search):
         candidate_medicines = db.scalars(
@@ -846,6 +1161,9 @@ def _search_public_catalog(
                 "available": medicine.stock > 0,
                 "prescription_required": medicine.prescription_required,
                 "ai_assisted": medicine.id in ai_matched_ids,
+                "label_information": _public_label_information(
+                    getattr(medicine, "label_information", None)
+                ),
             }
         )
     result = [
@@ -854,7 +1172,15 @@ def _search_public_catalog(
             "name": store.store_name,
             "address": store.store_address,
             "region": store.region,
-            "postal_code": store.postal_code,
+            **(
+                {
+                    "latitude": store.latitude,
+                    "longitude": store.longitude,
+                }
+                if getattr(store, "latitude", None) is not None
+                and getattr(store, "longitude", None) is not None
+                else {}
+            ),
             "phone": store.contact_phone,
             "email": store.contact_email,
             "medicines": by_store[store.id],
@@ -875,7 +1201,6 @@ def _search_public_catalog(
             ),
         }
         for store in stores
-        if by_store[store.id] or search
     ]
     if nearby:
         result.sort(key=lambda store: (store["distance_km"], store["name"]))
@@ -1155,7 +1480,13 @@ def create_public_order(
     store = db.get(Store, body.store_id)
     if store is None or not store.public_storefront_enabled:
         raise HTTPException(status_code=404, detail="This store is not accepting online requests.")
-    if store.postal_code != body.region_postal_code or (store.region or "").casefold() != body.region.casefold():
+    if (
+        (store.region or "").casefold() != body.region.casefold()
+        or (
+            body.region_postal_code is not None
+            and store.postal_code != body.region_postal_code
+        )
+    ):
         raise HTTPException(status_code=422, detail="The selected pharmacy is outside your chosen region.")
     item_ids = [line.medicine_id for line in body.items]
     if len(set(item_ids)) != len(item_ids):
@@ -1200,7 +1531,7 @@ def create_public_order(
         customer_name=body.customer_name,
         customer_phone=body.customer_phone,
         delivery_address=body.delivery_address,
-        region_postal_code=store.postal_code or body.region_postal_code,
+        region_postal_code=store.postal_code or body.region_postal_code or "",
         items=order_items,
         status="requested",
         requires_pharmacist_review=requires_review,
@@ -1231,7 +1562,13 @@ def create_sourcing_request(
     store = db.get(Store, body.store_id)
     if store is None or not store.public_storefront_enabled:
         raise HTTPException(status_code=404, detail="This store is not accepting online requests.")
-    if store.postal_code != body.region_postal_code or (store.region or "").casefold() != body.region.casefold():
+    if (
+        (store.region or "").casefold() != body.region.casefold()
+        or (
+            body.region_postal_code is not None
+            and store.postal_code != body.region_postal_code
+        )
+    ):
         raise HTTPException(status_code=422, detail="The selected pharmacy is outside your chosen region.")
     order = OnlineOrder(
         owner_id=store.id,
@@ -1242,7 +1579,7 @@ def create_sourcing_request(
         customer_name=body.customer_name,
         customer_phone=body.customer_phone,
         delivery_address=body.delivery_address,
-        region_postal_code=store.postal_code or body.region_postal_code,
+        region_postal_code=store.postal_code or body.region_postal_code or "",
         items=[],
         sourcing_medicine_name=body.medicine_name,
         sourcing_quantity=body.quantity,
@@ -1548,6 +1885,7 @@ def list_staff_invitations(
             "created_at": invitation.created_at.isoformat(),
             "expires_at": invitation.expires_at.isoformat(),
             "accepted_by": invitation.accepted_by,
+            "permissions": invitation.permissions,
         }
         for invitation in invitations
     ]
@@ -1561,6 +1899,18 @@ def invite_staff(
 ) -> dict[str, Any]:
     _ensure_store(db, user)
     now = datetime.now(timezone.utc)
+    active_staff = db.scalar(
+        select(StaffInvitation.id)
+        .where(
+            StaffInvitation.owner_id == user.uid,
+            StaffInvitation.email == body.email,
+            StaffInvitation.accepted_at.is_not(None),
+            StaffInvitation.revoked_at.is_(None),
+        )
+        .limit(1)
+    )
+    if active_staff is not None:
+        raise HTTPException(status_code=409, detail="This email already has active staff access.")
     previous = db.scalars(
         select(StaffInvitation)
         .where(
@@ -1582,6 +1932,7 @@ def invite_staff(
         token_hash=hashlib.sha256(token.encode("utf-8")).hexdigest(),
         created_by=user.actor_uid or user.uid,
         expires_at=now + timedelta(hours=24),
+        permissions=body.permissions,
     )
     db.add(invitation)
     db.flush()
@@ -1592,7 +1943,55 @@ def invite_staff(
         "email": invitation.email,
         "status": "pending",
         "expires_at": invitation.expires_at.isoformat(),
+        "permissions": invitation.permissions,
     }
+
+
+@app.put("/api/team/invitations/{invitation_id}/permissions")
+def update_staff_permissions(
+    invitation_id: int,
+    body: StaffPermissionsInput,
+    user: Annotated[AuthenticatedUser, Depends(require_owner)],
+    db: Session = Depends(get_tenant_db),
+) -> dict[str, Any]:
+    invitation = db.scalar(
+        select(StaffInvitation)
+        .where(
+            StaffInvitation.owner_id == user.uid,
+            StaffInvitation.id == invitation_id,
+            StaffInvitation.revoked_at.is_(None),
+        )
+        .with_for_update()
+    )
+    if invitation is None:
+        raise HTTPException(status_code=404, detail="Active invitation or staff access not found.")
+    if invitation.accepted_at is None and invitation.expires_at <= datetime.now(timezone.utc):
+        raise HTTPException(status_code=409, detail="This invitation has expired.")
+    active_invitations = [invitation]
+    if invitation.accepted_by and invitation.accepted_at is not None:
+        active_invitations = db.scalars(
+            select(StaffInvitation)
+            .where(
+                StaffInvitation.owner_id == user.uid,
+                StaffInvitation.accepted_by == invitation.accepted_by,
+                StaffInvitation.accepted_at.is_not(None),
+                StaffInvitation.revoked_at.is_(None),
+            )
+            .order_by(StaffInvitation.id)
+            .with_for_update()
+        ).all()
+    for active_invitation in active_invitations:
+        active_invitation.permissions = list(body.permissions)
+    _audit(
+        db,
+        user.uid,
+        user.actor_uid or user.uid,
+        "staff.permissions.updated",
+        "staff_invitations",
+        len(active_invitations),
+    )
+    db.commit()
+    return {"id": invitation.id, "permissions": invitation.permissions}
 
 
 @app.delete("/api/team/invitations/{invitation_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -1725,17 +2124,28 @@ def get_workspace(
     user: Annotated[AuthenticatedUser, Depends(get_current_user)],
     db: Session = Depends(get_tenant_db),
 ) -> dict[str, Any]:
+    staff_permissions = _staff_permissions_for_user(db, user) if user.role == "staff" else ()
+    if user.role == "staff" and not staff_permissions:
+        raise HTTPException(status_code=403, detail="The store owner has not granted any workspace access.")
     store = _ensure_store(db, user)
     settings = db.get(PrivacySettings, user.uid) if user.role == "owner" else None
     medicines = db.scalars(
         select(Medicine).where(Medicine.owner_id == user.uid).order_by(Medicine.id)
     ).all()
-    sales = db.scalars(
-        select(Sale).where(Sale.owner_id == user.uid).order_by(Sale.created_at.desc())
-    ).all()
-    purchases = db.scalars(
-        select(Purchase).where(Purchase.owner_id == user.uid).order_by(Purchase.created_at.desc())
-    ).all()
+    sales = (
+        db.scalars(
+            select(Sale).where(Sale.owner_id == user.uid).order_by(Sale.created_at.desc())
+        ).all()
+        if user.role == "owner"
+        else []
+    )
+    purchases = (
+        db.scalars(
+            select(Purchase).where(Purchase.owner_id == user.uid).order_by(Purchase.created_at.desc())
+        ).all()
+        if user.role == "owner"
+        else []
+    )
     collections = (
         db.scalars(
             select(WorkspaceCollection).where(WorkspaceCollection.owner_id == user.uid)
@@ -1748,14 +2158,17 @@ def get_workspace(
         for row in sales
     ]
     workspace_data = {
-        "medicines": [_jsonable_medicine(row) for row in medicines],
+        "medicines": [
+            _jsonable_medicine(row, include_sales=user.role == "owner")
+            for row in medicines
+        ],
         "sales": sale_rows,
         "purchases": [_jsonable_transaction(row, "purchase") for row in purchases],
     }
     if user.role == "owner":
         workspace_data.update({row.collection: row.payload for row in collections})
     else:
-        workspace_data = _staff_workspace_data(workspace_data)
+        workspace_data = _staff_workspace_data(workspace_data, staff_permissions)
     _audit(
         db,
         user.uid,
@@ -1771,6 +2184,7 @@ def get_workspace(
     db.commit()
     return {
         "store": {"store_name": store.store_name},
+        "staff_permissions": list(staff_permissions) if user.role == "staff" else None,
         "privacy": {
             "customer_retention_months": settings.customer_retention_months,
             "transaction_retention_months": settings.transaction_retention_months,
@@ -1805,13 +2219,19 @@ def save_workspace_collection(
 @app.post("/api/medicines", status_code=status.HTTP_201_CREATED)
 def create_medicine(
     body: MedicineInput,
-    user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+    user: Annotated[AuthenticatedUser, Depends(require_owner)],
     db: Session = Depends(get_tenant_db),
 ) -> dict[str, Any]:
     _ensure_store(db, user)
     if user.role == "staff" and (body.public_listed or body.prescription_required):
         raise HTTPException(status_code=403, detail="Only the store owner can publish medicines or set prescription requirements.")
-    medicine = Medicine(owner_id=user.uid, **body.model_dump())
+    values = body.model_dump(exclude={"label_information"})
+    values["label_information"] = (
+        _build_label_information(body.label_information)
+        if body.label_information
+        else None
+    )
+    medicine = Medicine(owner_id=user.uid, **values)
     db.add(medicine)
     db.flush()
     _audit(db, user.uid, user.actor_uid or user.uid, "medicine.created", "medicines", 1)
@@ -1823,7 +2243,7 @@ def create_medicine(
 def update_medicine(
     medicine_id: int,
     body: MedicineInput,
-    user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+    user: Annotated[AuthenticatedUser, Depends(require_owner)],
     db: Session = Depends(get_tenant_db),
 ) -> dict[str, Any]:
     medicine = db.scalar(
@@ -1833,13 +2253,14 @@ def update_medicine(
     )
     if medicine is None:
         raise HTTPException(status_code=404, detail="Medicine not found.")
-    if user.role == "staff" and (
-        body.public_listed != medicine.public_listed
-        or body.prescription_required != medicine.prescription_required
-    ):
-        raise HTTPException(status_code=403, detail="Only the store owner can change public listings or prescription requirements.")
-    for key, value in body.model_dump().items():
+    for key, value in body.model_dump(exclude={"label_information"}).items():
         setattr(medicine, key, value)
+    if "label_information" in body.model_fields_set:
+        medicine.label_information = (
+            _build_label_information(body.label_information)
+            if body.label_information
+            else None
+        )
     _audit(db, user.uid, user.actor_uid or user.uid, "medicine.updated", "medicines", 1)
     db.commit()
     return _jsonable_medicine(medicine)
@@ -1848,7 +2269,7 @@ def update_medicine(
 @app.delete("/api/medicines/{medicine_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_medicine(
     medicine_id: int,
-    user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+    user: Annotated[AuthenticatedUser, Depends(require_owner)],
     db: Session = Depends(get_tenant_db),
 ) -> Response:
     medicine = db.scalar(
@@ -1867,12 +2288,17 @@ def delete_medicine(
 @app.post("/api/transactions", status_code=status.HTTP_201_CREATED)
 def record_transaction(
     body: TransactionInput,
-    user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+    user: Annotated[AuthenticatedUser, Depends(require_staff_permission("sales"))],
     db: Session = Depends(get_tenant_db),
 ) -> dict[str, Any]:
+    if user.role == "staff":
+        if "sales" not in (user.staff_permissions or ()):
+            raise HTTPException(status_code=403, detail="The store owner has not granted sales access.")
+        if body.type != "sale":
+            raise HTTPException(status_code=403, detail="Sales staff cannot record purchases.")
+        if body.customer or body.phone or body.customerConsent:
+            raise HTTPException(status_code=403, detail="Sales staff cannot access or record customer details.")
     _ensure_store(db, user)
-    if user.role == "staff" and (body.customer or body.phone or body.customerConsent):
-        raise HTTPException(status_code=403, detail="Staff accounts cannot access or record customer details.")
     medicine = db.scalar(
         select(Medicine)
         .where(Medicine.owner_id == user.uid, Medicine.id == body.medicineId)
@@ -1880,6 +2306,17 @@ def record_transaction(
     )
     if medicine is None:
         raise HTTPException(status_code=404, detail="Medicine not found.")
+    if body.type == "sale" and medicine.prescription_required:
+        if user.role != "owner":
+            raise HTTPException(
+                status_code=403,
+                detail="Only the store owner can record a prescription-required sale after pharmacist review.",
+            )
+        if not body.pharmacistReviewCompleted:
+            raise HTTPException(
+                status_code=422,
+                detail="A responsible pharmacist must review prescription requirements and eligibility for sale.",
+            )
     settings = db.get(PrivacySettings, user.uid) if user.role == "owner" else None
     customer_name = (body.customer or "").strip() or None
     customer_phone = (body.phone or "").strip() or None
@@ -1897,11 +2334,14 @@ def record_transaction(
     if body.type == "sale":
         customer_id = None
         if customer_name or customer_phone:
+            phone_digits = re.sub(r"\D", "", customer_phone or "")
+            customer_lookup = (
+                Customer.phone_digits == phone_digits
+                if phone_digits
+                else Customer.name_normalized == (customer_name or "").casefold()
+            )
             customer = db.scalar(
-                select(Customer).where(
-                    Customer.owner_id == user.uid,
-                    Customer.phone == customer_phone if customer_phone else Customer.name == customer_name,
-                )
+                select(Customer).where(Customer.owner_id == user.uid, customer_lookup)
             )
             if customer is None:
                 customer = Customer(
@@ -1909,7 +2349,7 @@ def record_transaction(
                     name=customer_name,
                     phone=customer_phone,
                     consent_at=now,
-                    consent_notice_version="2026-11-06-v1",
+                    consent_notice_version="2026-12-05-v2",
                 )
                 db.add(customer)
                 db.flush()
@@ -1917,7 +2357,7 @@ def record_transaction(
                 customer.name = customer_name
                 customer.phone = customer_phone
                 customer.consent_at = now
-                customer.consent_notice_version = "2026-11-06-v1"
+                customer.consent_notice_version = "2026-12-05-v2"
             customer_id = customer.id
         medicine.stock -= body.quantity
         medicine.sales += body.quantity
@@ -1953,7 +2393,7 @@ def record_transaction(
     db.commit()
     return {
         "transaction": _jsonable_transaction(transaction, kind),
-        "medicine": _jsonable_medicine(medicine),
+        "medicine": _jsonable_medicine(medicine, include_sales=user.role == "owner"),
     }
 
 

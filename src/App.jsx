@@ -1,7 +1,12 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { getIdentityPlatformErrorMessage, identityPlatformAuth, isIdentityPlatformConfigured } from './lib/identityPlatform'
 import { apiRequest } from './lib/api'
-import { StorefrontAdmin, StorefrontChatInbox } from './Storefront'
+import { getAuthContinueUrl } from './lib/authContinueUrl'
+import { clearDevAuthSession, devAuthEnabled, getDevAuthUser, isDevAuthUser, startDevAuthSession } from './lib/devAuth'
+import { paletteOptions } from './lib/themePalettes'
+import MedicineLabelInformation from './MedicineLabelInformation'
+import PageGuideDialog from './PageGuide'
+import { StorefrontAdmin, StorefrontChatInbox, StorefrontProfile } from './Storefront'
 import {
   applyActionCode,
   confirmPasswordReset,
@@ -65,13 +70,167 @@ function supplierSearchUrl(supplier, medicine) {
 
 const navGroups = [
   { label: 'WORKSPACE', items: [['Overview', 'grid'], ['Inventory', 'box'], ['Out of stock', 'alert'], ['Sales', 'trend'], ['Bills', 'receipt'], ['Purchases', 'cart'], ['Calendar', 'calendar']] },
-  { label: 'MANAGE', items: [['Online orders', 'globe'], ['Customer chat', 'chat'], ['Notifications', 'inbox'], ['Customers', 'users'], ['Team access', 'users'], ['New medicines', 'bookmark'], ['Reports', 'chart']] },
+  { label: 'MANAGE', items: [['Online orders', 'globe'], ['Profile', 'store'], ['Customer chat', 'chat'], ['Notifications', 'inbox'], ['Customer history', 'users'], ['Team access', 'users'], ['New medicines', 'bookmark'], ['Reports', 'chart']] },
   { label: 'INTELLIGENCE', items: [['AI insights', 'spark'], ['Connections', 'link']] },
 ]
 
-const staffNavigation = new Set(['Overview', 'Inventory', 'Out of stock', 'Sales', 'Bills', 'Purchases'])
-const paletteOptions = [['sage', 'Sage', '#4b8567'], ['ocean', 'Ocean', '#397aa0'], ['berry', 'Berry', '#a65378'], ['amber', 'Amber', '#b57b35']]
-const customerPrivacyNoticeVersion = '2026-11-06-v1'
+const staffNavigation = new Set(['Overview', 'Inventory', 'Out of stock', 'Sales'])
+const staffSectionPermission = {
+  Overview: 'inventory',
+  Inventory: 'inventory',
+  'Out of stock': 'inventory',
+  Sales: 'sales',
+}
+const staffPermissionChoices = [
+  { key: 'inventory', label: 'Inventory access', description: 'Overview, Inventory, and Out of stock' },
+  { key: 'sales', label: 'Sales entry', description: 'Current non-prescription sales' },
+]
+const defaultStaffPermissions = staffPermissionChoices.map(({ key }) => key)
+const refreshIntervalMs = 5 * 60 * 1000
+
+function FilterSelect({ label, value, options, onChange, className = '', suggestion = null }) {
+  const id = useId()
+  const rootRef = useRef(null)
+  const triggerRef = useRef(null)
+  const optionRefs = useRef([])
+  const selectedIndex = Math.max(0, options.findIndex((option) => option.value === value))
+  const [activeIndex, setActiveIndex] = useState(selectedIndex)
+  const [open, setOpen] = useState(false)
+  const [popoverStyle, setPopoverStyle] = useState(null)
+  const selectedOption = options[selectedIndex]
+
+  const updatePopoverPlacement = useCallback(() => {
+    const bounds = rootRef.current?.getBoundingClientRect()
+    if (!bounds) return
+    const width = Math.min(320, window.innerWidth - 28)
+    const left = Math.max(14, Math.min(bounds.right - width, window.innerWidth - width - 14))
+    const availableHeight = window.innerHeight - bounds.bottom - 16
+    setPopoverStyle({
+      left: `${left - bounds.left}px`,
+      right: 'auto',
+      width: `${width}px`,
+      maxHeight: `${Math.max(80, Math.min(380, availableHeight))}px`,
+    })
+  }, [])
+
+  useEffect(() => {
+    if (!open) return undefined
+    window.addEventListener('resize', updatePopoverPlacement)
+    return () => window.removeEventListener('resize', updatePopoverPlacement)
+  }, [open, updatePopoverPlacement])
+
+  useEffect(() => {
+    if (!open) return undefined
+    function dismissOutside(event) {
+      if (!rootRef.current?.contains(event.target)) {
+        setOpen(false)
+        setPopoverStyle(null)
+      }
+    }
+    function dismissOnEscape(event) {
+      if (event.key === 'Escape') {
+        setOpen(false)
+        setPopoverStyle(null)
+        triggerRef.current?.focus()
+      }
+    }
+    document.addEventListener('pointerdown', dismissOutside)
+    document.addEventListener('keydown', dismissOnEscape)
+    return () => {
+      document.removeEventListener('pointerdown', dismissOutside)
+      document.removeEventListener('keydown', dismissOnEscape)
+    }
+  }, [open])
+
+  useEffect(() => {
+    if (open) optionRefs.current[activeIndex]?.focus()
+  }, [activeIndex, open])
+
+  function toggleMenu() {
+    if (!open) {
+      setActiveIndex(selectedIndex)
+      updatePopoverPlacement()
+    } else {
+      setPopoverStyle(null)
+    }
+    setOpen((current) => !current)
+  }
+
+  function moveActiveOption(event) {
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault()
+      setActiveIndex((current) => (current + (event.key === 'ArrowDown' ? 1 : options.length - 1)) % options.length)
+    } else if (event.key === 'Home' || event.key === 'End') {
+      event.preventDefault()
+      setActiveIndex(event.key === 'Home' ? 0 : options.length - 1)
+    }
+  }
+
+  function selectOption(option) {
+    onChange(option.value)
+    setOpen(false)
+    setPopoverStyle(null)
+    triggerRef.current?.focus()
+  }
+
+  return <div className={`filter-select ${className}`} ref={rootRef}>
+    <button
+      ref={triggerRef}
+      type="button"
+      className="filter-select-trigger"
+      aria-label={label}
+      aria-haspopup="listbox"
+      aria-expanded={open}
+      aria-controls={`${id}-options`}
+      onClick={toggleMenu}
+      onKeyDown={(event) => {
+        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+          setActiveIndex(selectedIndex)
+          updatePopoverPlacement()
+          setOpen(true)
+        }
+      }}
+    >
+      <span>{selectedOption?.label || value}</span>
+      <span className="filter-select-chevron" aria-hidden="true">⌄</span>
+    </button>
+    {open && <div className="filter-select-popover" style={popoverStyle}>
+      {suggestion && <div className="filter-select-smart">
+        <span>Smart suggestion · based on this page</span>
+        <button type="button" onClick={() => selectOption(suggestion)}>
+          <strong>{suggestion.label}</strong>
+          {suggestion.description && <small>{suggestion.description}</small>}
+        </button>
+        <small>Uses visible records only; no data is sent to an AI service.</small>
+      </div>}
+      <div className="filter-select-options" id={`${id}-options`} role="listbox" aria-label={`${label} options`}>
+        {options.map((option, index) => <button
+          key={option.value}
+          ref={(element) => { optionRefs.current[index] = element }}
+          type="button"
+          className="filter-select-option"
+          role="option"
+          aria-selected={option.value === value}
+          tabIndex={activeIndex === index ? 0 : -1}
+          onClick={() => selectOption(option)}
+          onKeyDown={moveActiveOption}
+        >
+          <strong>{option.label}</strong>
+          {option.description && <small>{option.description}</small>}
+        </button>)}
+      </div>
+    </div>}
+  </div>
+}
+
+function staffCanAccessPage(page, permissions) {
+  return staffNavigation.has(page) && permissions.includes(staffSectionPermission[page])
+}
+
+function firstStaffPage(permissions) {
+  return staffCanAccessPage('Overview', permissions) ? 'Overview' : 'Sales'
+}
+const customerPrivacyNoticeVersion = '2026-12-05-v2'
 
 function getAuthErrorMessage(error) {
   return getIdentityPlatformErrorMessage(error)
@@ -84,10 +243,11 @@ const tourSteps = [
   { page: 'Sales', icon: 'trend', description: 'Save the medicine, quantity, price, and optional customer details for each sale.' },
   { page: 'Bills', icon: 'receipt', description: 'Review saved sales and purchases, and print customer-ready sales receipts.' },
   { page: 'Purchases', icon: 'cart', description: 'Store supplier, medicine, quantity, unit cost, and purchase totals.' },
-  { page: 'Online orders', icon: 'globe', description: 'Review orders received from a configured, authorized provider connection.' },
+  { page: 'Online orders', icon: 'globe', description: 'Review customer requests from your public storefront; order confirmation and pharmacist review remain manual.' },
+  { page: 'Profile', icon: 'store', description: 'Manage the public store details, customer contact information, and nearby-search location.' },
   { page: 'Calendar', icon: 'calendar', description: 'Browse recorded sales, purchases, and orders received from connected providers.' },
   { page: 'Notifications', icon: 'inbox', description: 'Review saved stock alerts and sale, purchase, and order activity in one place.' },
-  { page: 'Customers', icon: 'users', description: 'Review the customer list, contact details, and visit summaries.' },
+  { page: 'Customer history', icon: 'users', description: 'Search consented customer records and view previous sale items as an owner-only reference.' },
   { page: 'New medicines', icon: 'bookmark', description: 'Save medicines you may want to add, check, or discuss with suppliers later.' },
   { page: 'Reports', icon: 'chart', description: 'Compare sales, purchases, and stock summaries across reporting periods.' },
   { page: 'AI insights', icon: 'spark', description: 'Review explainable operational observations based on medicine sales and stock levels. These are not medical advice.' },
@@ -104,6 +264,7 @@ function Icon({ name, size = 18 }) {
     trend: <><path d="m3 17 6-6 4 4 8-8" /><path d="M15 7h6v6" /></>,
     cart: <><circle cx="9" cy="21" r="1" /><circle cx="19" cy="21" r="1" /><path d="M2 3h2l2.7 12.4a2 2 0 0 0 2 1.6h9.8a2 2 0 0 0 2-1.6L22 8H5" /></>,
     globe: <><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18" /></>,
+    store: <><path d="M3 10h18v10H3z" /><path d="M2 10 4 4h16l2 6M8 20v-6h8v6M3 10a3 3 0 0 0 6 0 3 3 0 0 0 6 0 3 3 0 0 0 6 0" /></>,
     calendar: <><rect x="3" y="5" width="18" height="16" rx="2" /><path d="M16 3v4M8 3v4M3 10h18M8 14h.01M12 14h.01M16 14h.01M8 17h.01M12 17h.01" /></>,
     inbox: <><path d="M4 4h16v16H4z" /><path d="M4 13h4l2 3h4l2-3h4" /><path d="M9 9h6" /></>,
     chat: <><path d="M21 11.5a8.4 8.4 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 0 1-.9-3.8A8.5 8.5 0 0 1 8.7 3.9a8.4 8.4 0 0 1 3.8-.9h.5a8.5 8.5 0 0 1 8 8v.5Z" /></>,
@@ -129,6 +290,7 @@ function Icon({ name, size = 18 }) {
     check: <path d="m5 12 4 4L19 6" />,
     download: <><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><path d="m7 10 5 5 5-5M12 15V3" /></>,
     palette: <><path d="M12 3a9 9 0 1 0 0 18h1.2a2 2 0 0 0 1.4-3.4 1.9 1.9 0 0 1 1.4-3.2H18a3 3 0 0 0 3-3c0-4.6-4-8.4-9-8.4Z" /><path d="M7.5 10h.01M10 7.5h.01M14 7.5h.01" /></>,
+    refresh: <><path d="M20 11a8 8 0 0 0-14.9-3L3 11" /><path d="M3 4v7h7M4 13a8 8 0 0 0 14.9 3L21 13" /><path d="M21 20v-7h-7" /></>,
   }
   return <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">{paths[name] || paths.pill}</svg>
 }
@@ -143,9 +305,13 @@ function Brand({ compact = false }) {
 function TeamAccess() {
   const [invitations, setInvitations] = useState([])
   const [email, setEmail] = useState('')
+  const [defaultPermissions, setDefaultPermissions] = useState(defaultStaffPermissions)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
+  const invitationsRefreshInFlight = useRef(false)
+  const invitationsLastRefreshAt = useRef(0)
+  const invitationsActive = useRef(false)
 
   async function refreshInvitations() {
     const result = await apiRequest('/api/team/invitations')
@@ -153,11 +319,38 @@ function TeamAccess() {
   }
 
   useEffect(() => {
-    let active = true
-    apiRequest('/api/team/invitations')
-      .then((result) => { if (active) setInvitations(result) })
-      .catch((requestError) => { if (active) setError(requestError.message) })
-    return () => { active = false }
+    invitationsActive.current = true
+
+    async function loadInvitations(force = false) {
+      if (!invitationsActive.current || invitationsRefreshInFlight.current || (!force && Date.now() - invitationsLastRefreshAt.current < 10_000)) return
+      invitationsRefreshInFlight.current = true
+      invitationsLastRefreshAt.current = Date.now()
+      try {
+        const result = await apiRequest('/api/team/invitations')
+        if (invitationsActive.current) {
+          setInvitations(result)
+          setError('')
+        }
+      } catch (requestError) {
+        if (invitationsActive.current) setError(requestError.message)
+      } finally {
+        invitationsRefreshInFlight.current = false
+      }
+    }
+
+    const refreshWhenActive = () => {
+      if (document.visibilityState === 'visible') void loadInvitations()
+    }
+    const timer = window.setInterval(refreshWhenActive, refreshIntervalMs)
+    window.addEventListener('focus', refreshWhenActive)
+    document.addEventListener('visibilitychange', refreshWhenActive)
+    void loadInvitations(true)
+    return () => {
+      invitationsActive.current = false
+      window.clearInterval(timer)
+      window.removeEventListener('focus', refreshWhenActive)
+      document.removeEventListener('visibilitychange', refreshWhenActive)
+    }
   }, [])
 
   async function invite(event) {
@@ -166,10 +359,47 @@ function TeamAccess() {
     setError('')
     setMessage('')
     try {
-      await apiRequest('/api/team/invitations', { method: 'POST', body: { email } })
+      await apiRequest('/api/team/invitations', {
+        method: 'POST',
+        body: { email, permissions: defaultPermissions },
+      })
       setEmail('')
       setMessage('Invitation sent. It expires in 24 hours.')
       await refreshInvitations()
+    } catch (requestError) {
+      setError(requestError.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  function toggleInvitationPermission(invitationId, permission) {
+    setInvitations((current) => current.map((invitation) => {
+      if (invitation.id !== invitationId) return invitation
+      const permissions = invitation.permissions || []
+      return {
+        ...invitation,
+        permissions: permissions.includes(permission)
+          ? permissions.filter((value) => value !== permission)
+          : [...permissions, permission],
+      }
+    }))
+  }
+
+  async function savePermissions(event, invitation) {
+    event.preventDefault()
+    setBusy(true)
+    setError('')
+    setMessage('')
+    try {
+      const result = await apiRequest(`/api/team/invitations/${invitation.id}/permissions`, {
+        method: 'PUT',
+        body: { permissions: invitation.permissions || [] },
+      })
+      setInvitations((current) => current.map((item) => item.id === invitation.id
+        ? { ...item, permissions: result.permissions }
+        : item))
+      setMessage(`Access saved for ${invitation.email}.`)
     } catch (requestError) {
       setError(requestError.message)
     } finally {
@@ -200,19 +430,38 @@ function TeamAccess() {
   return <>
     <PageHeading eyebrow="STORE OWNER CONTROLS" title="Team access." description="Invite staff and review access to this store." />
     <section className="panel privacy-settings-panel">
-      <div className="panel-heading"><div><span className="panel-kicker">LIMITED STAFF ROLE</span><h2>Inventory and billing</h2></div></div>
-      <p>Staff can view inventory and transactions and record stock and billing activity. Staff cannot view customer names or contact details, export data, change privacy settings, or manage team access. The store owner retains full access.</p>
+      <div className="panel-heading"><div><span className="panel-kicker">OWNER-CONTROLLED ACCESS</span><h2>Choose staff sections</h2></div></div>
+      <p>Grant only the sections each person needs. Inventory access includes Overview, Inventory, and Out of stock. Sales entry allows current non-prescription sales and returns only eligible in-stock items. Bills, purchases, customer history, reports, privacy tools, and team management remain owner-only regardless of these selections.</p>
       {error && <p className="auth-alert auth-alert-error" role="alert">{error}</p>}
       {message && <p className="auth-alert" role="status">{message}</p>}
       <form className="team-invite-form" onSubmit={invite}>
         <label>Staff email<input type="email" required maxLength="254" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="staff@example.com" /></label>
+        <fieldset className="team-permission-fieldset">
+          <legend>Default access for this invitation</legend>
+          <div className="team-permission-options">{staffPermissionChoices.map((choice) => <label className="team-permission-option" key={choice.key}>
+            <input type="checkbox" checked={defaultPermissions.includes(choice.key)} onChange={() => setDefaultPermissions((current) => current.includes(choice.key) ? current.filter((value) => value !== choice.key) : [...current, choice.key])} />
+            <span><strong>{choice.label}</strong><small>{choice.description}</small></span>
+          </label>)}</div>
+        </fieldset>
         <button className="primary-button" type="submit" disabled={busy || !email.trim()}><Icon name="plus" size={15} /> {busy ? 'Please wait…' : 'Send staff invitation'}</button>
       </form>
-      <p className="detail-note">Invitations are delivered by the configured email service, expire after 24 hours, and require the invitee to verify the invited email before accessing the store.</p>
+      <p className="detail-note">Invitations expire after 24 hours and require verification of the invited email. Access changes are checked by the API, not just hidden in the menu.</p>
     </section>
     <section className="panel privacy-history-panel">
       <div className="panel-heading"><div><span className="panel-kicker">CURRENT AND RECENT ACCESS</span><h2>Staff invitations</h2></div><span className="channel-tag">{invitations.length}</span></div>
-      {invitations.length ? <div className="privacy-audit-list">{invitations.map((invitation) => <div className="privacy-audit-row team-access-row" key={invitation.id}><strong>{invitation.email}</strong><span>{invitation.status === 'accepted' ? 'Staff access active' : `Invitation ${invitation.status}`}</span><time>{invitation.status === 'pending' ? `Expires ${new Date(invitation.expires_at).toLocaleString('en-IN')}` : new Date(invitation.created_at).toLocaleDateString('en-IN')}</time>{['pending', 'accepted'].includes(invitation.status) && <button className="text-button" type="button" disabled={busy} onClick={() => void revoke(invitation)}>{invitation.status === 'accepted' ? 'Remove access' : 'Revoke invitation'}</button>}</div>)}</div> : <div className="calendar-empty"><strong>No staff invitations</strong><p>Invite a team member when you are ready.</p></div>}
+      {invitations.length ? <div className="privacy-audit-list">{invitations.map((invitation) => <div className="team-access-item" key={invitation.id}>
+        <div className="privacy-audit-row team-access-row"><strong>{invitation.email}</strong><span>{invitation.status === 'accepted' ? 'Staff access active' : `Invitation ${invitation.status}`}</span><time>{invitation.status === 'pending' ? `Expires ${new Date(invitation.expires_at).toLocaleString('en-IN')}` : new Date(invitation.created_at).toLocaleDateString('en-IN')}</time>{['pending', 'accepted'].includes(invitation.status) && <button className="text-button" type="button" disabled={busy} onClick={() => void revoke(invitation)}>{invitation.status === 'accepted' ? 'Remove access' : 'Revoke invitation'}</button>}</div>
+        {['pending', 'accepted'].includes(invitation.status) && <form className="team-staff-permission-form" onSubmit={(event) => void savePermissions(event, invitation)}>
+          <fieldset className="team-permission-fieldset">
+            <legend>Allowed sections</legend>
+            <div className="team-permission-options">{staffPermissionChoices.map((choice) => <label className="team-permission-option" key={choice.key}>
+              <input type="checkbox" checked={(invitation.permissions || []).includes(choice.key)} onChange={() => toggleInvitationPermission(invitation.id, choice.key)} />
+              <span><strong>{choice.label}</strong><small>{choice.description}</small></span>
+            </label>)}</div>
+          </fieldset>
+          <button className="secondary-button" type="submit" disabled={busy}>Save access</button>
+        </form>}
+      </div>)}</div> : <div className="calendar-empty"><strong>No staff invitations</strong><p>Invite a team member when you are ready.</p></div>}
     </section>
   </>
 }
@@ -220,11 +469,13 @@ function TeamAccess() {
 function App() {
   const notificationsRef = useRef([])
   const notificationWriteQueue = useRef(Promise.resolve())
+  const workspaceRefreshRef = useRef(null)
   const allowUnverifiedSession = useRef(false)
   const verificationPendingRef = useRef(false)
   const authActionInProgress = useRef(false)
   const [signedIn, setSignedIn] = useState(false)
   const [authRole, setAuthRole] = useState('owner')
+  const [staffPermissions, setStaffPermissions] = useState([])
   const [authUser, setAuthUser] = useState(null)
   const [authReady, setAuthReady] = useState(() => !identityPlatformAuth)
   const [authMode, setAuthMode] = useState('sign-in')
@@ -248,12 +499,17 @@ function App() {
   const [active, setActive] = useState('Overview')
   const [medicines, setMedicines] = useState([])
   const [query, setQuery] = useState('')
+  const [inventorySearchQuery, setInventorySearchQuery] = useState('')
   const [category, setCategory] = useState('All categories')
   const [sort, setSort] = useState('sales')
   const [modal, setModal] = useState(false)
+  const [labelInfoMedicine, setLabelInfoMedicine] = useState(null)
   const [profileOpen, setProfileOpen] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [notificationOpen, setNotificationOpen] = useState(false)
+  const profileRef = useRef(null)
+  const paletteRef = useRef(null)
+  const notificationRef = useRef(null)
   const [tourOpen, setTourOpen] = useState(false)
   const [tourStep, setTourStep] = useState(0)
   const [detailView, setDetailView] = useState(null)
@@ -271,6 +527,32 @@ function App() {
   const [privacySettings, setPrivacySettings] = useState({ customer_retention_months: 24, transaction_retention_months: '', privacy_contact_email: '' })
   const [auditEvents, setAuditEvents] = useState([])
   const [privacyRequests, setPrivacyRequests] = useState([])
+  const [pageGuideOpen, setPageGuideOpen] = useState(false)
+
+  useEffect(() => {
+    if (!profileOpen && !paletteOpen && !notificationOpen) return undefined
+
+    function dismissOutside(event) {
+      if (!profileRef.current?.contains(event.target)) setProfileOpen(false)
+      if (!paletteRef.current?.contains(event.target)) setPaletteOpen(false)
+      if (!notificationRef.current?.contains(event.target)) setNotificationOpen(false)
+    }
+
+    function dismissOnEscape(event) {
+      if (event.key === 'Escape') {
+        setProfileOpen(false)
+        setPaletteOpen(false)
+        setNotificationOpen(false)
+      }
+    }
+
+    document.addEventListener('pointerdown', dismissOutside)
+    document.addEventListener('keydown', dismissOnEscape)
+    return () => {
+      document.removeEventListener('pointerdown', dismissOutside)
+      document.removeEventListener('keydown', dismissOnEscape)
+    }
+  }, [profileOpen, paletteOpen, notificationOpen])
 
   useEffect(() => {
     if (!staffInviteToken) return
@@ -282,15 +564,32 @@ function App() {
   }, [])
 
   useEffect(() => {
-    if (!identityPlatformAuth) return undefined
-
     let active = true
     let authActionPending = Boolean(new URL(window.location.href).searchParams.get('oobCode'))
     const resolveUser = async (user) => {
       if (!active) return
+      const devUser = getDevAuthUser()
+      if (devUser) {
+        if (devUser.devRole === 'customer') {
+          window.location.replace('/shop')
+          return
+        }
+        setAuthUser(devUser)
+        setAuthRole(devUser.devRole === 'staff' ? 'staff' : 'owner')
+        setStaffPermissions([])
+        setActive('Overview')
+        setSignedIn(true)
+        setWorkspaceLoading(true)
+        setWorkspaceError('')
+        setAuthError('')
+        setAuthReady(true)
+        return
+      }
       if (!user) {
         setAuthUser(null)
         setAuthRole('owner')
+        setStaffPermissions([])
+        setActive('Overview')
         setSignedIn(false)
         setStoreName('')
         setMedicines([])
@@ -326,6 +625,8 @@ function App() {
       }
       const role = tokenResult.claims.store_role === 'staff' ? 'staff' : 'owner'
       setAuthRole(role)
+      setStaffPermissions([])
+      setActive('Overview')
 
       setSignedIn(true)
       setWorkspaceLoading(true)
@@ -334,14 +635,16 @@ function App() {
       if (!authActionPending) setAuthReady(true)
     }
 
-    const unsubscribe = onAuthStateChanged(identityPlatformAuth, (user) => {
-      void resolveUser(user).catch((error) => {
-        if (!active) return
-        setAuthError(`Could not verify your sign-in session: ${error.message}`)
-        setSignedIn(false)
-        if (!authActionPending) setAuthReady(true)
+    const unsubscribe = identityPlatformAuth
+      ? onAuthStateChanged(identityPlatformAuth, (user) => {
+        void resolveUser(user).catch((error) => {
+          if (!active) return
+          setAuthError(`Could not verify your sign-in session: ${error.message}`)
+          setSignedIn(false)
+          if (!authActionPending) setAuthReady(true)
+        })
       })
-    })
+      : () => {}
 
     async function handleAuthAction() {
       const url = new URL(window.location.href)
@@ -370,10 +673,16 @@ function App() {
         window.history.replaceState({}, document.title, url.pathname)
       }
     }
-    void handleAuthAction().finally(() => {
-      authActionPending = false
-      if (active) setAuthReady(true)
-    })
+    if (identityPlatformAuth) {
+      void handleAuthAction().finally(() => {
+        authActionPending = false
+        if (active) setAuthReady(true)
+      })
+    } else {
+      void resolveUser(null).finally(() => {
+        if (active) setAuthReady(true)
+      })
+    }
 
     return () => {
       active = false
@@ -384,14 +693,21 @@ function App() {
   useEffect(() => {
     if (!signedIn || !authUser) return undefined
     let active = true
+    let refreshing = false
+    let lastRefreshAt = 0
 
-    async function loadWorkspace() {
+    async function loadWorkspace(force = false) {
+      if (!active || refreshing || (!force && Date.now() - lastRefreshAt < 10_000)) return
+      refreshing = true
+      lastRefreshAt = Date.now()
       try {
         const workspace = await apiRequest('/api/workspace')
         const privacy = authRole === 'owner' ? await apiRequest('/api/privacy') : null
         if (!active) return
+        setWorkspaceError('')
         const collections = workspace.data || {}
         setStoreName(workspace.store?.store_name || '')
+        setStaffPermissions(authRole === 'staff' ? workspace.staff_permissions || [] : [])
         setMedicines(collections.medicines || [])
         setSales(collections.sales || [])
         setPurchases(collections.purchases || [])
@@ -414,19 +730,35 @@ function App() {
         }
       } catch (error) {
         if (!active) return
+        setStaffPermissions([])
         setWorkspaceError(`Could not load your store data. ${error instanceof Error ? error.message : 'Unexpected error'}`)
       } finally {
+        refreshing = false
         if (active) setWorkspaceLoading(false)
       }
     }
 
-    void loadWorkspace()
-    return () => { active = false }
+    workspaceRefreshRef.current = () => loadWorkspace(true)
+    const refreshWhenActive = () => {
+      if (document.visibilityState === 'visible') void loadWorkspace()
+    }
+    const timer = window.setInterval(refreshWhenActive, refreshIntervalMs)
+    window.addEventListener('focus', refreshWhenActive)
+    document.addEventListener('visibilitychange', refreshWhenActive)
+    void loadWorkspace(true)
+    return () => {
+      active = false
+      window.clearInterval(timer)
+      window.removeEventListener('focus', refreshWhenActive)
+      document.removeEventListener('visibilitychange', refreshWhenActive)
+      workspaceRefreshRef.current = null
+    }
   }, [signedIn, authUser, authRole])
 
   useEffect(() => {
-    if (authRole === 'staff' && !staffNavigation.has(active)) setActive('Overview')
-  }, [authRole, active])
+    if (authRole !== 'staff' || staffPermissions.length === 0) return
+    if (!staffCanAccessPage(active, staffPermissions)) setActive(firstStaffPage(staffPermissions))
+  }, [authRole, active, staffPermissions])
 
   useEffect(() => {
     if (!detailView) return undefined
@@ -452,11 +784,18 @@ function App() {
   const outOfStock = medicines.filter((item) => item.stock === 0)
   const lowStock = medicines.filter((item) => item.stock > 0 && item.stock <= 20)
   const unreadNotifications = notifications.filter((item) => !item.read).length
+  const availableTourSteps = authRole === 'owner'
+    ? tourSteps
+    : tourSteps.filter((step) => staffCanAccessPage(step.page, staffPermissions)).map((step) => (
+      step.page === 'Sales'
+        ? { ...step, description: 'Record a current sale from in-stock, non-prescription medicines. Past bills and customer details are restricted to the store owner.' }
+        : step
+    ))
   const filteredMedicines = useMemo(() => medicines
     .filter((item) => active !== 'Out of stock' || item.stock === 0)
     .filter((item) => category === 'All categories' || item.category === category)
-    .filter((item) => `${item.name} ${item.generic} ${item.brand} ${item.company}`.toLowerCase().includes(query.toLowerCase()))
-    .sort((a, b) => sort === 'sales' ? b.sales - a.sales : sort === 'name' ? a.name.localeCompare(b.name) : a.stock - b.stock), [medicines, active, category, query, sort])
+    .filter((item) => `${item.name} ${item.generic} ${item.brand} ${item.company}`.toLowerCase().includes(inventorySearchQuery.toLowerCase()))
+    .sort((a, b) => sort === 'sales' && authRole === 'owner' ? b.sales - a.sales : sort === 'stock' ? a.stock - b.stock : a.name.localeCompare(b.name)), [medicines, active, category, inventorySearchQuery, sort, authRole])
 
   async function saveCollection(collection, payload) {
     if (!authUser) {
@@ -517,24 +856,21 @@ function App() {
     })
     await notificationWriteQueue.current
     setNotificationOpen(false)
-    if (notification.page === 'Out of stock') {
-      setQuery('')
-      setCategory('All categories')
-    }
-    setActive(notification.page || 'Notifications')
+    setDetailView({ type: 'notification', data: notification })
   }
 
   function startTour() {
-    const currentStep = tourSteps.findIndex((step) => step.page === active)
+    const currentStep = availableTourSteps.findIndex((step) => step.page === active)
     setTourStep(currentStep === -1 ? 0 : currentStep)
     setTourOpen(true)
   }
 
   function selectTourStep(step) {
-    const next = Math.min(tourSteps.length - 1, Math.max(0, step))
+    const next = Math.min(availableTourSteps.length - 1, Math.max(0, step))
     setTourStep(next)
-    setActive(tourSteps[next].page)
+    setActive(availableTourSteps[next].page)
     setQuery('')
+    setInventorySearchQuery('')
     setCategory('All categories')
   }
 
@@ -543,11 +879,12 @@ function App() {
   }
 
   function navigateToSection(page) {
-    if (authRole === 'staff' && !staffNavigation.has(page)) return
+    if (authRole === 'staff' && !staffCanAccessPage(page, staffPermissions)) return
     setActive(page)
     setQuery('')
+    setInventorySearchQuery('')
     if (tourOpen) {
-      const step = tourSteps.findIndex((item) => item.page === page)
+      const step = availableTourSteps.findIndex((item) => item.page === page)
       if (step !== -1) setTourStep(step)
     }
   }
@@ -575,15 +912,18 @@ function App() {
     await identityPlatformSignOut(identityPlatformAuth)
     setAuthUser(null)
     setAuthRole('owner')
+    setStaffPermissions([])
+    setActive('Overview')
     setAuthMode('sign-in')
     setAuthMessage('Invitation accepted. Sign in again to access the store.')
     return true
   }
 
   function verificationActionSettings() {
-    return staffInviteToken
-      ? { url: `${window.location.origin}/?staffInvite=${encodeURIComponent(staffInviteToken)}` }
-      : undefined
+    const path = staffInviteToken
+      ? `/?staffInvite=${encodeURIComponent(staffInviteToken)}`
+      : '/'
+    return { url: getAuthContinueUrl(path) }
   }
 
   async function handleAuthSubmit(event) {
@@ -607,7 +947,7 @@ function App() {
         setAuthMessage('Check your email to verify your account, then sign in.')
         setAuthMode('sign-in')
       } else if (authMode === 'recovery') {
-        await sendPasswordResetEmail(identityPlatformAuth, email, { url: window.location.origin })
+        await sendPasswordResetEmail(identityPlatformAuth, email, { url: getAuthContinueUrl('/') })
         setAuthMessage('If an account exists for that email, a password reset link has been sent.')
       } else if (authMode === 'update-password') {
         if (!password || password.length < 12) throw new Error('Use a password with at least 12 characters.')
@@ -682,9 +1022,9 @@ function App() {
   }
 
   async function signOut(message = '') {
-    if (!identityPlatformAuth) return
     try {
-      await identityPlatformSignOut(identityPlatformAuth)
+      if (isDevAuthUser(authUser)) clearDevAuthSession()
+      if (identityPlatformAuth) await identityPlatformSignOut(identityPlatformAuth)
     } catch (error) {
       setNotice(`Could not sign out: ${error.message}`)
       return
@@ -692,6 +1032,7 @@ function App() {
     setSignedIn(false)
     setWorkspaceLoading(false)
     setAuthUser(null)
+    setStaffPermissions([])
     setAuthMode('sign-in')
     setAuthError('')
     setAuthMessage(message)
@@ -706,6 +1047,24 @@ function App() {
     setAuditEvents([])
     setPrivacyRequests([])
     setPrivacySettings({ customer_retention_months: 24, transaction_retention_months: '', privacy_contact_email: '' })
+  }
+
+  function continueAsDevelopmentRole(role) {
+    try {
+      startDevAuthSession(role)
+      setAuthUser(getDevAuthUser())
+      setAuthRole(role === 'staff' ? 'staff' : 'owner')
+      setStaffPermissions([])
+      setActive('Overview')
+      setSignedIn(true)
+      setWorkspaceLoading(true)
+      setWorkspaceError('')
+      setAuthError('')
+      setAuthMessage('')
+      setAuthReady(true)
+    } catch (error) {
+      setAuthError(error instanceof Error ? error.message : 'Could not start the local development session.')
+    }
   }
 
   function toggleTheme() {
@@ -881,6 +1240,35 @@ function App() {
     window.setTimeout(() => setNotice(''), 2800)
   }
 
+  async function saveMedicineLabelInformation(medicine, information) {
+    try {
+      const updated = await apiRequest(`/api/medicines/${medicine.id}`, {
+        method: 'PUT',
+        body: {
+          name: medicine.name,
+          generic: medicine.generic || '',
+          brand: medicine.brand || '',
+          company: medicine.company || '',
+          category: medicine.category || 'Other',
+          stock: medicine.stock,
+          price: medicine.price,
+          sales: medicine.sales,
+          expiry: medicine.expiry || null,
+          icon: medicine.icon || 'pill',
+          tone: medicine.tone || 'mint',
+          public_listed: Boolean(medicine.public_listed),
+          prescription_required: Boolean(medicine.prescription_required),
+          label_information: information,
+        },
+      })
+      setMedicines((current) => current.map((item) => item.id === medicine.id ? updated : item))
+      setLabelInfoMedicine(null)
+      setNotice(`Manufacturer-label information saved for ${medicine.name}`)
+    } catch (error) {
+      setNotice(`Could not save medicine information: ${error instanceof Error ? error.message : 'Unexpected error'}`)
+    }
+  }
+
   async function deleteMedicine(id) {
     const item = medicines.find((medicine) => medicine.id === id)
     try {
@@ -906,13 +1294,29 @@ function App() {
   }
 
   function openTransaction(type, supplier = '', medicineId = null) {
+    if (authRole === 'staff' && type === 'sale' && !staffPermissions.includes('sales')) {
+      setNotice('The store owner has not granted sales access.')
+      return
+    }
     setSelectedSupplier(supplier)
     setTransactionModal({ type, medicineId })
   }
 
   async function saveTransaction(transaction) {
+    if (authRole === 'staff' && transaction.type === 'sale' && !staffPermissions.includes('sales')) {
+      setNotice('The store owner has not granted sales access.')
+      return false
+    }
+    if (authRole === 'staff' && transaction.type !== 'sale') {
+      setNotice('Sales staff can record sales only. Ask the store owner to record purchases.')
+      return false
+    }
     const medicine = medicines.find((item) => item.id === Number(transaction.medicineId))
     if (!medicine) return false
+    if (transaction.type === 'sale' && medicine.prescription_required && (authRole !== 'owner' || !transaction.pharmacistReviewCompleted)) {
+      setNotice('A responsible pharmacist must review prescription requirements and eligibility before this sale.')
+      return false
+    }
     const quantity = Number(transaction.quantity)
     if (!Number.isSafeInteger(quantity) || quantity <= 0) {
       setNotice('Enter a whole quantity greater than zero.')
@@ -946,6 +1350,7 @@ function App() {
           customer: customer || null,
           phone: phone || null,
           customerConsent: Boolean(transaction.customerConsent),
+          pharmacistReviewCompleted: Boolean(transaction.pharmacistReviewCompleted),
         },
       })
     } catch (requestError) {
@@ -967,8 +1372,7 @@ function App() {
       })
       if (!notificationSaved) notificationFailures += 1
     } else {
-      const next = [record, ...sales]
-      setSales(next)
+      if (authRole === 'owner') setSales([record, ...sales])
       setMedicines(medicines.map((item) => item.id === medicine.id ? result.medicine : item))
       const notificationSaved = authRole !== 'owner' || await addNotification({
         kind: 'sale',
@@ -1028,13 +1432,14 @@ function App() {
       <div className="auth-form-wrap">
         <div className="mobile-brand"><Brand /></div>
         <span className="form-kicker">WELCOME TO YOUR WORKSPACE</span>
-        <h2>{authMode === 'sign-up' ? 'Create your store account' : authMode === 'recovery' ? 'Reset your password' : authMode === 'update-password' ? 'Choose a new password' : 'Sign in to your store'}</h2>
-        <p className="form-description">{authMode === 'sign-up' ? 'Create a private workspace for your store.' : 'Sign in securely with your email and password.'}</p>
+        <h2>{authMode === 'sign-up' ? 'Create your store account' : authMode === 'recovery' ? 'Reset your password' : authMode === 'update-password' ? 'Choose a new password' : 'Store owner and staff sign in'}</h2>
+        <p className="form-description">{authMode === 'sign-up' ? 'Create a private workspace for your store.' : 'Sign in with your assigned account. Your verified role determines which store pages and records you can access.'}</p>
         <div className="auth-palette-picker" aria-label="Choose your color theme">
           <span>Choose your color theme</span>
           <div>{paletteOptions.map(([value, label, color]) => <button key={value} type="button" className={palette === value ? 'selected' : ''} aria-label={`${label} color theme`} aria-pressed={palette === value} onClick={() => choosePalette(value)}><i style={{ background: color }} />{label}{palette === value && <Icon name="check" size={13} />}</button>)}</div>
         </div>
-        {!isIdentityPlatformConfigured && <p className="auth-alert auth-alert-error">Secure sign-in is unavailable until the Google Identity Platform web API key, auth domain, project ID, and app ID are configured. Copy <code>.env.example</code> to <code>.env.local</code> and set all four values.</p>}
+        {!isIdentityPlatformConfigured && !devAuthEnabled && <p className="auth-alert auth-alert-error">Secure sign-in is unavailable until the Google Identity Platform web API key, auth domain, project ID, and app ID are configured. Copy <code>.env.example</code> to <code>.env.local</code> and set all four values.</p>}
+        {devAuthEnabled && <p className="auth-alert" role="note">Local development sign-in is enabled. It is not a real account and must only be used with a local development API and test data.</p>}
         {authError && <p className="auth-alert auth-alert-error" role="alert">{authError}</p>}
         {accountAlreadyExists && <div className="auth-existing-account-actions">
           <button type="button" onClick={() => { setAuthMode('sign-in'); setAuthError(''); setAccountAlreadyExists(false); setAuthMessage('Sign in with the email already registered to your account.') }}>Go to sign in</button>
@@ -1051,7 +1456,8 @@ function App() {
           <button className="primary-button auth-submit" type="submit" disabled={authBusy || !isIdentityPlatformConfigured || (authMode === 'update-password' && !passwordResetCode)}>{authBusy ? 'Please wait…' : authMode === 'sign-up' ? 'Create account' : authMode === 'recovery' ? 'Send reset link' : authMode === 'update-password' ? 'Update password' : 'Sign in'} <Icon name="arrow" size={17} /></button>
         </form>}
         {!verificationPending && <div className="signup-prompt">{authMode === 'sign-in' ? <>New to Venkateswara? <button type="button" onClick={() => { setAuthMode('sign-up'); setAuthError(''); setAuthMessage('') }}>Create an account</button></> : <button type="button" onClick={() => { setAuthMode('sign-in'); setAuthError(''); setAuthMessage('') }}>Back to sign in</button>}</div>}
-        {!verificationPending && <a className="customer-store-link" href="/shop">Looking for a medicine? Visit the customer store</a>}
+        {devAuthEnabled && !verificationPending && <div className="dev-auth-actions"><button className="text-button" type="button" onClick={() => continueAsDevelopmentRole('owner')}>Continue as local development store owner</button><button className="text-button" type="button" onClick={() => continueAsDevelopmentRole('staff')}>Continue as local development sales staff</button></div>}
+        {!verificationPending &&         <a className="customer-store-link" href="/shop">Customer store: browse pharmacies and medicines</a>}
         <div className="auth-trust"><Icon name="check" size={15} /> A calmer way to run your medical store.</div>
       </div>
       <footer className="auth-footer"><span>© 2026 Venkateswara Medical Store</span><a href="mailto:support@venkateswaramedical.com">Need a hand?</a></footer>
@@ -1063,9 +1469,9 @@ function App() {
     <aside className="sidebar">
       <div className="sidebar-brand"><Brand /></div>
       <div className="sidebar-nav">
-        {navGroups.filter((group) => authRole === 'owner' || group.items.some(([label]) => staffNavigation.has(label))).map((group) => <div className="nav-group" key={group.label}>
+        {navGroups.filter((group) => authRole === 'owner' || group.items.some(([label]) => staffCanAccessPage(label, staffPermissions))).map((group) => <div className="nav-group" key={group.label}>
           <div className="nav-group-label">{group.label}</div>
-          {group.items.filter(([label]) => authRole === 'owner' || staffNavigation.has(label)).map(([label, icon]) => <button key={label} className={`nav-item ${active === label ? 'active' : ''}`} onClick={() => navigateToSection(label)}>
+          {group.items.filter(([label]) => authRole === 'owner' || staffCanAccessPage(label, staffPermissions)).map(([label, icon]) => <button key={label} className={`nav-item ${active === label ? 'active' : ''}`} onClick={() => navigateToSection(label)}>
             <Icon name={icon} size={17} /><span>{label}</span>
             {label === 'Out of stock' && outOfStock.length > 0 && <span className="nav-count">{outOfStock.length}</span>}
             {label === 'Online orders' && <span className="nav-count nav-count-green">{onlineOrders.length}</span>}
@@ -1074,7 +1480,7 @@ function App() {
         </div>)}
       </div>
       <div className="sidebar-bottom">
-        <div className="help-card"><div className="help-icon"><Icon name="spark" size={17} /></div><strong>Here when you need us.</strong><p>Questions about your workspace?</p><button onClick={() => setNotice('Our support team is ready to help at support@venkateswaramedical.com')}>Get support <Icon name="arrow" size={13} /></button></div>
+        <div className="help-card"><button type="button" aria-label="Get help" aria-expanded={pageGuideOpen} onClick={() => setPageGuideOpen(true)}><Icon name="spark" size={15} /> Get help <Icon name="arrow" size={13} /></button></div>
         <div className="sidebar-copyright">VENKATESWARA · MADE WITH CARE</div>
       </div>
     </aside>
@@ -1084,39 +1490,46 @@ function App() {
         <div className="breadcrumb"><span>Workspace</span><span className="crumb-slash">/</span><strong>{active}</strong></div>
         <div className="topbar-actions">
           <span className="today-label">{new Date().toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })}</span>
-          <button className="tour-button" onClick={startTour} aria-label={`Tour this section: ${active}`} aria-expanded={tourOpen}><span className="tour-button-icon"><Icon name="compass" size={16} /><i><Icon name="spark" size={9} /></i></span><span className="tour-button-copy"><strong>Tour this section</strong><small>{active}</small></span><Icon name="arrow" size={14} /></button>
+          <button className="icon-button" aria-label="Refresh workspace data" title="Refresh workspace data" onClick={() => void workspaceRefreshRef.current?.()}><Icon name="refresh" size={18} /></button>
+          <button className="tour-button" onClick={startTour} aria-label={`Tour this section: ${active}`} aria-expanded={tourOpen}><span className="tour-button-icon"><Icon name="compass" size={16} /><i><Icon name="spark" size={9} /></i></span><span className="tour-button-copy"><strong>Tour section</strong></span><Icon name="arrow" size={14} /></button>
           <button className="icon-button theme-toggle" aria-label="Toggle color theme" title="Toggle color theme" onClick={toggleTheme}><Icon name={theme === 'light' ? 'moon' : 'sun'} size={18} /></button>
-          <div className="palette-wrap">
-            <button className="icon-button" aria-label="Choose color palette" title="Choose color palette" onClick={() => setPaletteOpen(!paletteOpen)}><Icon name="palette" size={18} /></button>
+          <div className="palette-wrap" ref={paletteRef}>
+            <button className="icon-button" aria-label="Choose color palette" aria-expanded={paletteOpen} title="Choose color palette" onClick={() => setPaletteOpen(!paletteOpen)}><Icon name="palette" size={18} /></button>
             {paletteOpen && <div className="palette-menu"><strong>Workspace colors</strong><span>Choose an accent palette</span>{paletteOptions.map(([value, label, color]) => <button key={value} className={palette === value ? 'selected' : ''} onClick={() => choosePalette(value)}><i style={{ background: color }}></i>{label}{palette === value && <Icon name="check" size={14} />}</button>)}</div>}
           </div>
-          <div className="notification-wrap">
-            <button className="icon-button notification-button" aria-label={`Notifications${unreadNotifications ? `, ${unreadNotifications} unread` : ''}`} title="Notifications" onClick={() => setNotificationOpen(!notificationOpen)}><Icon name="bell" size={18} />{unreadNotifications > 0 && <span className="notification-count">{unreadNotifications > 9 ? '9+' : unreadNotifications}</span>}</button>
+          <div className="notification-wrap" ref={notificationRef}>
+            <button className="icon-button notification-button" aria-label={`Notifications${unreadNotifications ? `, ${unreadNotifications} unread` : ''}`} aria-expanded={notificationOpen} title="Notifications" onClick={() => setNotificationOpen(!notificationOpen)}><Icon name="bell" size={18} />{unreadNotifications > 0 && <span className="notification-count">{unreadNotifications > 9 ? '9+' : unreadNotifications}</span>}</button>
             {notificationOpen && <NotificationPopover notifications={notifications} onOpen={openNotification} onViewAll={() => { setNotificationOpen(false); setActive('Notifications') }} onMarkAllRead={markAllNotificationsRead} />}
           </div>
-          <div className="profile-wrap">
-            <button className="profile-button" onClick={() => setProfileOpen(!profileOpen)} aria-label="Open profile menu"><span className="profile-avatar">{(authUser?.email || 'S').slice(0, 1).toUpperCase()}</span><span className="profile-copy"><strong>{storeName}</strong><small>{authRole === 'staff' ? 'Store staff' : 'Store owner'}</small></span></button>
+          <div className="profile-wrap" ref={profileRef}>
+            <button className="profile-button" aria-expanded={profileOpen} onClick={() => setProfileOpen(!profileOpen)} aria-label="Open profile menu"><span className="profile-avatar">{(authUser?.email || 'S').slice(0, 1).toUpperCase()}</span><span className="profile-copy"><strong>{storeName}</strong><small>{authRole === 'staff' ? 'Sales staff' : 'Store owner'}</small></span></button>
             {profileOpen && <div className="profile-menu"><strong>{storeName}</strong><span>{authUser?.email}</span>{authRole === 'owner' && <button onClick={() => { setProfileOpen(false); navigateToSection('Privacy & data') }}><Icon name="users" size={15} /> Privacy & data</button>}<button onClick={() => { setProfileOpen(false); void signOut() }}><Icon name="logout" size={15} /> Sign out</button></div>}
           </div>
         </div>
       </header>
 
       <div className="page-content">
-        {active === 'Overview' && <Overview medicines={medicines} sales={sales} stockCount={stockCount} lowStock={lowStock} outOfStock={outOfStock} orderCount={onlineOrders.length} setActive={navigateToSection} onNewSale={() => openTransaction('sale')} />}
-        {(active === 'Inventory' || active === 'Out of stock') && <Inventory medicines={filteredMedicines} query={query} setQuery={setQuery} category={category} setCategory={setCategory} sort={sort} setSort={setSort} isOut={active === 'Out of stock'} onAdd={() => setModal(true)} onDelete={deleteMedicine} onTogglePublic={toggleMedicineListing} canManagePublic={authRole === 'owner'} />}
-        {active === 'Sales' && <Transactions kind="Sales" records={sales} onRecord={() => openTransaction('sale')} />}
-        {active === 'Bills' && <Bills sales={sales} purchases={purchases} onPrintBill={printBill} onRecordSale={() => openTransaction('sale')} onRecordPurchase={() => openTransaction('purchase')} />}
-        {active === 'Purchases' && <Transactions kind="Purchases" records={purchases} onRecord={() => openTransaction('purchase')} />}
-        {active === 'Online orders' && <StorefrontAdmin />}
+        {isDevAuthUser(authUser) && <div className="demo-data-banner" role="note">
+          <strong>LOCAL DEMO DATA</strong>
+          <span>Sample-only records are synthetic. Stock, prices, customer details, and requests are not real; do not fulfill or contact anyone.</span>
+        </div>}
+        {active === 'Overview' && <Overview medicines={medicines} sales={sales} stockCount={stockCount} lowStock={lowStock} outOfStock={outOfStock} orderCount={onlineOrders.length} setActive={navigateToSection} onNewSale={() => openTransaction('sale')} canRecordSale={authRole === 'owner' || staffPermissions.includes('sales')} isStaff={authRole === 'staff'} />}
+        {(active === 'Inventory' || active === 'Out of stock') && <Inventory medicines={filteredMedicines} query={query} setQuery={setQuery} onSearch={() => setInventorySearchQuery(query)} category={category} setCategory={setCategory} sort={sort} setSort={setSort} isOut={active === 'Out of stock'} isDemoMode={isDevAuthUser(authUser)} onAdd={() => setModal(true)} onDelete={deleteMedicine} onTogglePublic={toggleMedicineListing} onEditLabelInformation={setLabelInfoMedicine} canManageInventory={authRole === 'owner'} canManagePublic={authRole === 'owner'} />}
+        {active === 'Sales' && authRole === 'owner' && <Transactions kind="Sales" records={sales} onRecord={() => openTransaction('sale')} />}
+        {active === 'Sales' && authRole === 'staff' && <StaffSales medicines={medicines} canViewInventory={staffPermissions.includes('inventory')} onRecord={() => openTransaction('sale')} onSearchInventory={() => navigateToSection('Inventory')} onViewOutOfStock={() => navigateToSection('Out of stock')} />}
+        {active === 'Bills' && authRole === 'owner' && <Bills sales={sales} purchases={purchases} onPrintBill={printBill} onRecordSale={() => openTransaction('sale')} onRecordPurchase={() => openTransaction('purchase')} />}
+        {active === 'Purchases' && authRole === 'owner' && <Transactions kind="Purchases" records={purchases} onRecord={() => openTransaction('purchase')} />}
+        {active === 'Online orders' && authRole === 'owner' && <StorefrontAdmin />}
+        {active === 'Profile' && authRole === 'owner' && <StorefrontProfile />}
         {active === 'Customer chat' && authRole === 'owner' && <StorefrontChatInbox />}
-        {active === 'Calendar' && <CalendarPage offset={calendarOffset} setOffset={setCalendarOffset} orders={onlineOrders} sales={sales} purchases={purchases} onOpenPage={setActive} />}
-        {active === 'Notifications' && <NotificationsPage notifications={notifications} onOpen={openNotification} onMarkAllRead={markAllNotificationsRead} />}
-        {active === 'Customers' && authRole === 'owner' && <Customers sales={sales} />}
+        {active === 'Calendar' && authRole === 'owner' && <CalendarPage offset={calendarOffset} setOffset={setCalendarOffset} orders={onlineOrders} sales={sales} purchases={purchases} onOpenPage={setActive} />}
+        {active === 'Notifications' && authRole === 'owner' && <NotificationsPage notifications={notifications} onOpen={openNotification} onMarkAllRead={markAllNotificationsRead} />}
+        {active === 'Customer history' && authRole === 'owner' && <Customers sales={sales} onStartNewSale={() => { setActive('Sales'); openTransaction('sale') }} />}
         {active === 'Team access' && authRole === 'owner' && <TeamAccess />}
-        {active === 'New medicines' && <NewMedicines onSave={saveNote} notes={savedNotes} />}
-        {active === 'Reports' && <Reports stockCount={stockCount} sales={sales} purchases={purchases} />}
-        {active === 'AI insights' && <Insights medicines={medicines} lowStock={lowStock} outOfStock={outOfStock} onSelectInsight={(insight) => setDetailView({ type: 'insight', data: insight })} />}
-        {active === 'Connections' && <Connections medicines={medicines} onPurchase={(company, medicineId) => openTransaction('purchase', company, medicineId)} />}
+        {active === 'New medicines' && authRole === 'owner' && <NewMedicines onSave={saveNote} notes={savedNotes} />}
+        {active === 'Reports' && authRole === 'owner' && <Reports stockCount={stockCount} sales={sales} purchases={purchases} onOpenInventory={() => navigateToSection('Inventory')} />}
+        {active === 'AI insights' && authRole === 'owner' && <Insights medicines={medicines} lowStock={lowStock} outOfStock={outOfStock} onSelectInsight={(insight) => setDetailView({ type: 'insight', data: insight })} />}
+        {active === 'Connections' && authRole === 'owner' && <Connections medicines={medicines} onPurchase={(company, medicineId) => openTransaction('purchase', company, medicineId)} />}
         {active === 'Privacy & data' && authRole === 'owner' && <PrivacyPage
           storeName={storeName}
           privacySettings={privacySettings}
@@ -1138,9 +1551,17 @@ function App() {
       {authRole === 'owner' && <><label className="privacy-consent"><input type="checkbox" checked={Boolean(form.publicListed)} onChange={(event) => setForm({ ...form, publicListed: event.target.checked })} /><span>List this medicine in the customer catalog when the public storefront is enabled.</span></label><label className="privacy-consent"><input type="checkbox" checked={Boolean(form.prescriptionRequired)} onChange={(event) => setForm({ ...form, prescriptionRequired: event.target.checked })} /><span>Prescription required. Customer requests remain pending pharmacist review.</span></label></>}
       <div className="modal-actions"><button type="button" className="secondary-button" onClick={() => setModal(false)}>Cancel</button><button type="submit" className="primary-button"><Icon name="plus" size={16} /> Add to inventory</button></div>
     </form></div>}
-    {detailView && <DetailDialog detail={detailView} onClose={() => setDetailView(null)} />}
-    {transactionModal && <TransactionDialog type={transactionModal.type} medicines={medicines} initialCompany={selectedSupplier} initialMedicineId={transactionModal.medicineId} privacySettings={privacySettings} allowCustomerDetails={authRole === 'owner'} onClose={() => setTransactionModal(null)} onSave={saveTransaction} />}
-    {tourOpen && <TourDialog step={tourStep} steps={tourSteps} onMove={moveTour} onClose={() => setTourOpen(false)} />}
+    {labelInfoMedicine && <MedicineLabelInformationDialog medicine={labelInfoMedicine} isDemoMode={isDevAuthUser(authUser)} onClose={() => setLabelInfoMedicine(null)} onSave={saveMedicineLabelInformation} />}
+    {detailView && <DetailDialog detail={detailView} onClose={() => setDetailView(null)} onNavigate={(page) => {
+      if (page === 'Out of stock') {
+        setQuery('')
+        setCategory('All categories')
+      }
+      navigateToSection(page)
+    }} />}
+    {transactionModal && <TransactionDialog type={transactionModal.type} medicines={medicines} initialCompany={selectedSupplier} initialMedicineId={transactionModal.medicineId} privacySettings={privacySettings} allowCustomerDetails={authRole === 'owner'} allowPrescriptionSales={authRole === 'owner'} onClose={() => setTransactionModal(null)} onOpenPrivacySettings={() => { setTransactionModal(null); navigateToSection('Privacy & data') }} onSave={saveTransaction} />}
+    {tourOpen && <TourDialog step={tourStep} steps={availableTourSteps} onMove={moveTour} onClose={() => setTourOpen(false)} />}
+    {pageGuideOpen && <PageGuideDialog page={active} onClose={() => setPageGuideOpen(false)} />}
     {printRecord && <PrintableBill record={printRecord} />}
     {notice && <div className="toast"><span className="toast-check"><Icon name="check" size={15} /></span>{notice}</div>}
   </div>
@@ -1150,39 +1571,75 @@ function PageHeading({ eyebrow, title, description, action }) {
   return <div className="page-heading"><div><div className="section-eyebrow">{eyebrow}</div><h1>{title}</h1><p>{description}</p></div>{action}</div>
 }
 
-function Overview({ medicines, sales, stockCount, lowStock, outOfStock, orderCount, setActive, onNewSale }) {
+function Overview({ medicines, sales, stockCount, lowStock, outOfStock, orderCount, setActive, onNewSale, canRecordSale, isStaff }) {
+  const saleableCount = medicines.filter((medicine) => medicine.stock > 0 && (!isStaff || !medicine.prescription_required)).length
+  const [salesRange, setSalesRange] = useState('7d')
   const now = new Date()
-  const todayKey = getLocalDateKey(now)
-  const weekStart = new Date(now)
-  weekStart.setHours(0, 0, 0, 0)
-  weekStart.setDate(now.getDate() - ((now.getDay() + 6) % 7))
-  const chartDays = Array.from({ length: 7 }, (_, index) => {
-    const date = new Date(weekStart)
-    date.setDate(weekStart.getDate() + index)
-    return date
+  const today = new Date(now)
+  today.setHours(0, 0, 0, 0)
+  const todayKey = getLocalDateKey(today)
+  const rangeLabels = { '7d': 'Last 7 days', '1m': 'Last 1 month', '12m': 'Last 12 months' }
+  const rangeOptions = [
+    { value: '7d', label: rangeLabels['7d'], description: 'Daily totals for the past week' },
+    { value: '1m', label: rangeLabels['1m'], description: 'Weekly totals for the past month' },
+    { value: '12m', label: rangeLabels['12m'], description: 'Monthly totals for the past year' },
+  ]
+  const rangeStart = new Date(today)
+  if (salesRange === '7d') rangeStart.setDate(rangeStart.getDate() - 6)
+  else if (salesRange === '1m') rangeStart.setDate(rangeStart.getDate() - 29)
+  else {
+    rangeStart.setDate(1)
+    rangeStart.setMonth(rangeStart.getMonth() - 11)
+  }
+  const rangeEnd = new Date(today)
+  rangeEnd.setDate(rangeEnd.getDate() + 1)
+  const rangeSales = sales.map((sale) => {
+    const date = new Date(sale.createdAt || sale.date)
+    return { date, amount: Number(sale.amount || 0) }
+  }).filter((sale) => !Number.isNaN(sale.date.getTime()) && sale.date >= rangeStart && sale.date < rangeEnd)
+  const bucketCount = salesRange === '7d' ? 7 : salesRange === '1m' ? 5 : 12
+  const chartBuckets = Array.from({ length: bucketCount }, (_, index) => {
+    const date = new Date(rangeStart)
+    if (salesRange === '7d') date.setDate(rangeStart.getDate() + index)
+    else if (salesRange === '1m') date.setDate(rangeStart.getDate() + index * 7)
+    else date.setMonth(rangeStart.getMonth() + index)
+    const amount = rangeSales.reduce((sum, sale) => {
+      const bucketIndex = salesRange === '7d'
+        ? Math.floor((sale.date - rangeStart) / 86_400_000)
+        : salesRange === '1m'
+          ? Math.floor((sale.date - rangeStart) / (7 * 86_400_000))
+          : (sale.date.getFullYear() - rangeStart.getFullYear()) * 12 + sale.date.getMonth() - rangeStart.getMonth()
+      return bucketIndex === index ? sum + sale.amount : sum
+    }, 0)
+    return { date, amount }
   })
-  const dailySales = chartDays.map((date) => sales
-    .filter((sale) => getLocalDateKey(sale.createdAt || sale.date) === getLocalDateKey(date))
-    .reduce((sum, sale) => sum + Number(sale.amount || 0), 0))
-  const chartMax = Math.max(1, ...dailySales)
+  const chartValues = chartBuckets.map((bucket) => bucket.amount)
+  const chartMax = Math.max(1, ...chartValues)
   const todaySales = sales.filter((sale) => getLocalDateKey(sale.createdAt || sale.date) === todayKey).reduce((sum, sale) => sum + Number(sale.amount || 0), 0)
-  const weekTotal = dailySales.reduce((sum, value) => sum + value, 0)
+  const rangeTotal = rangeSales.reduce((sum, sale) => sum + sale.amount, 0)
   const bestMedicine = medicines.slice().sort((a, b) => b.sales - a.sales)[0]
   return <>
-    <PageHeading eyebrow={now.toLocaleDateString('en-IN', { weekday: 'long', month: 'long', day: 'numeric' }).toUpperCase()} title={<>A good day to <em>take care.</em></>} description="A clear view of your store activity." action={<button className="primary-button" onClick={onNewSale} disabled={!medicines.length}><Icon name="plus" size={16} /> New sale</button>} />
+    <PageHeading eyebrow={now.toLocaleDateString('en-IN', { weekday: 'long', month: 'long', day: 'numeric' }).toUpperCase()} title={<>A good day to <em>take care.</em></>} description={isStaff ? 'Check current stock and record a sale. Financial history and customer details are restricted to the store owner.' : 'A clear view of your store activity.'} action={canRecordSale && <button className="primary-button" onClick={onNewSale} disabled={!saleableCount}><Icon name="plus" size={16} /> Record a sale</button>} />
     <div className="stats-grid" data-tour-target="Overview">
-      <StatCard label="Today's sales" value={money(todaySales)} change="Recorded today" caption={`${sales.filter((sale) => getLocalDateKey(sale.createdAt || sale.date) === todayKey).length} sales`} icon="trend" tone="mint" />
-      <StatCard label="Items in stock" value={stockCount.toLocaleString('en-IN')} change={`${medicines.length} medicines`} caption="across all categories" icon="box" tone="blue" />
-      <StatCard label="Needs attention" value={String(lowStock.length + outOfStock.length).padStart(2, '0')} change={`${outOfStock.length} out of stock`} caption="restock when you can" icon="alert" tone="peach" />
-      <StatCard label="Online orders" value={String(orderCount).padStart(2, '0')} change="Connected provider data" caption="no channel connected" icon="globe" tone="lavender" />
+      {isStaff ? <>
+        <StatCard label="Medicines listed" value={medicines.length.toLocaleString('en-IN')} change="In this store" caption="select to search stock" icon="box" tone="mint" onClick={() => setActive('Inventory')} />
+        <StatCard label="Units in stock" value={stockCount.toLocaleString('en-IN')} change="Across listed medicines" caption="select to review inventory" icon="box" tone="blue" onClick={() => setActive('Inventory')} />
+        <StatCard label="Needs attention" value={String(lowStock.length + outOfStock.length).padStart(2, '0')} change={`${outOfStock.length} out of stock`} caption="select to review stock" icon="alert" tone="peach" onClick={() => setActive('Out of stock')} />
+        {canRecordSale && <StatCard label="Sale entry" value="Ready" change="Current sales only" caption="select to record a sale" icon="trend" tone="lavender" onClick={() => setActive('Sales')} />}
+      </> : <>
+        <StatCard label="Today's sales" value={money(todaySales)} change="Recorded today" caption={`${sales.filter((sale) => getLocalDateKey(sale.createdAt || sale.date) === todayKey).length} sales`} icon="trend" tone="mint" onClick={() => setActive('Sales')} />
+        <StatCard label="Items in stock" value={stockCount.toLocaleString('en-IN')} change={`${medicines.length} medicines`} caption="across all categories" icon="box" tone="blue" onClick={() => setActive('Inventory')} />
+        <StatCard label="Needs attention" value={String(lowStock.length + outOfStock.length).padStart(2, '0')} change={`${outOfStock.length} out of stock`} caption="restock when you can" icon="alert" tone="peach" onClick={() => setActive('Out of stock')} />
+        <StatCard label="Online orders" value={String(orderCount).padStart(2, '0')} change="Connected provider data" caption="no channel connected" icon="globe" tone="lavender" onClick={() => setActive('Online orders')} />
+      </>}
     </div>
-    <div className="overview-grid">
-      <section className="panel sales-panel">
-        <div className="panel-heading"><div><span className="panel-kicker">A LITTLE PERSPECTIVE</span><h2>Sales at a glance</h2></div><span className="channel-tag">Last 7 days</span></div>
-        <div className="sales-total"><strong>{money(weekTotal)}</strong><small>recorded this week</small></div>
-        <div className="chart-area"><div className="chart-y-labels"><span>{money(chartMax)}</span><span>{money(Math.round(chartMax * .66))}</span><span>{money(Math.round(chartMax * .33))}</span><span>₹0</span></div><div className="chart-bars">{dailySales.map((amount, index) => <div className="chart-column" key={index}><div className="chart-bar-wrap"><div className={`chart-bar ${getLocalDateKey(chartDays[index]) === todayKey ? 'chart-bar-highlight' : ''}`} style={{ height: `${amount ? amount / chartMax * 100 : 0}%` }}><span className="bar-tooltip">{money(amount)}</span></div></div><span className="chart-day">{chartDays[index].toLocaleDateString('en-IN', { weekday: 'short' })}</span></div>)}</div></div>
-        <div className="chart-footer"><span><i className="legend-dot"></i> This week</span><button className="text-button" onClick={() => setActive('Reports')}>View reports <Icon name="arrow" size={14} /></button></div>
-      </section>
+    <div className={`overview-grid ${isStaff ? 'overview-grid-staff' : ''}`}>
+      {!isStaff && <section className="panel sales-panel">
+        <div className="panel-heading"><div><span className="panel-kicker">A LITTLE PERSPECTIVE</span><h2>Sales at a glance</h2></div><FilterSelect label="Filter dashboard sales by date range" value={salesRange} options={rangeOptions} onChange={setSalesRange} className="sales-range-filter" /></div>
+        <div className="sales-total"><strong>{money(rangeTotal)}</strong><small>recorded {rangeLabels[salesRange].toLowerCase()}</small></div>
+        <div className="chart-area"><div className="chart-y-labels"><span>{money(chartMax)}</span><span>{money(Math.round(chartMax * .66))}</span><span>{money(Math.round(chartMax * .33))}</span><span>₹0</span></div><div className="chart-bars">{chartBuckets.map(({ date, amount }, index) => <div className="chart-column" key={index}><div className="chart-bar-wrap"><div className={`chart-bar ${salesRange === '7d' && getLocalDateKey(date) === todayKey ? 'chart-bar-highlight' : ''}`} style={{ height: `${amount ? amount / chartMax * 100 : 0}%` }}><span className="bar-tooltip">{money(amount)}</span></div></div><span className="chart-day">{salesRange === '7d' ? date.toLocaleDateString('en-IN', { weekday: 'short' }) : salesRange === '1m' ? `Week ${index + 1}` : date.toLocaleDateString('en-IN', { month: 'short' })}</span></div>)}</div></div>
+        <div className="chart-footer"><span><i className="legend-dot"></i> {rangeLabels[salesRange]}</span><button className="text-button" onClick={() => setActive('Reports')}>View reports <Icon name="arrow" size={14} /></button></div>
+      </section>}
       <section className="panel attention-panel">
         <div className="panel-heading"><div><span className="panel-kicker">A FRIENDLY REMINDER</span><h2>Stock to look at</h2></div><button className="more-button" onClick={() => setActive('Out of stock')}>See all <Icon name="arrow" size={14} /></button></div>
         <div className="attention-summary"><div className="attention-counter">{outOfStock.length + lowStock.length}<span>items</span></div><div className="attention-summary-copy"><strong>{outOfStock.length + lowStock.length ? 'Some shelves need a look.' : 'Your stock looks good.'}</strong><span>Based on quantities currently saved.</span></div></div>
@@ -1190,45 +1647,134 @@ function Overview({ medicines, sales, stockCount, lowStock, outOfStock, orderCou
         <button className="restock-button" onClick={() => setActive('Out of stock')}>Review stock list <Icon name="arrow" size={15} /></button>
       </section>
     </div>
-    <div className="lower-grid">
+    {isStaff ? <div className="lower-grid">
+      <section className="panel best-panel staff-lookup-card"><div className="panel-heading"><div><span className="panel-kicker">STOCK LOOKUP</span><h2>Find a medicine</h2></div><span className="stat-icon icon-mint"><Icon name="search" size={17} /></span></div><p>Search the store inventory to check current stock and the listed customer price.</p><button className="secondary-button" onClick={() => setActive('Inventory')}>Search medicine stock <Icon name="arrow" size={14} /></button></section>
+    </div> : <div className="lower-grid">
       <section className="panel best-panel"><div className="panel-heading"><div><span className="panel-kicker">YOUR INVENTORY</span><h2>Top sellers</h2></div><button className="more-button" onClick={() => setActive('Inventory')}>Inventory <Icon name="arrow" size={14} /></button></div>{medicines.slice().sort((a, b) => b.sales - a.sales).slice(0, 3).map((item, index) => <div className="best-row" key={item.id}><span className="rank-number">0{index + 1}</span><MedicineThumb tone={item.tone} icon={item.icon} /><div className="best-name"><strong>{item.name}</strong><span>{item.brand} · {item.category}</span></div><div className="best-sales"><strong>{item.sales}</strong><span>units sold</span></div><span className="mini-trend">↗</span></div>)}{!medicines.length && <div className="empty-state"><strong>No inventory yet</strong><p>Add medicines to start tracking stock.</p></div>}</section>
       <section className="insight-card"><div className="insight-glow"></div><span className="insight-label"><Icon name="spark" size={14} /> STORE INSIGHTS</span><h2>{bestMedicine ? <>A small insight,<br /><em>from your data.</em></> : <>Start with<br /><em>your store data.</em></>}</h2><p>{bestMedicine ? `${bestMedicine.name} is currently your top seller with ${bestMedicine.sales} units sold.` : 'Add inventory and record sales to see useful operational summaries here.'}</p><button className="insight-link" onClick={() => setActive('AI insights')}>Explore your insights <Icon name="arrow" size={15} /></button><div className="insight-decoration">✳</div></section>
-    </div>
+    </div>}
     <div className="overview-footnote"><span><i className="live-dot"></i> Your workspace is up to date</span><span>Figures are calculated from your saved records.</span></div>
   </>
 }
 
-function StatCard({ label, value, change, caption, icon, tone }) {
-  return <div className="stat-card"><div className="stat-top"><span>{label}</span><span className={`stat-icon icon-${tone}`}><Icon name={icon} size={17} /></span></div><div className="stat-value">{value}</div><div className="stat-bottom"><span className="stat-change">{change}</span><span>{caption}</span></div></div>
+function StatCard({ label, value, change, caption, icon, tone, onClick, selected }) {
+  const Card = onClick ? 'button' : 'div'
+  return <Card className={`stat-card ${onClick ? 'stat-card-button' : ''} ${selected ? 'stat-card-selected' : ''}`} onClick={onClick} type={onClick ? 'button' : undefined} aria-label={onClick ? `${label}: ${value}. ${caption}` : undefined} aria-pressed={selected === undefined ? undefined : selected}><div className="stat-top"><span>{label}</span><span className={`stat-icon icon-${tone}`}><Icon name={icon} size={17} /></span></div><div className="stat-value">{value}</div><div className="stat-bottom"><span className="stat-change">{change}</span><span>{caption}</span></div></Card>
 }
 
 function MedicineThumb({ tone = 'mint', icon = 'pill' }) {
   return <span className={`medicine-thumb thumb-${tone}`}><Icon name={icon} size={17} /></span>
 }
 
-function Inventory({ medicines, query, setQuery, category, setCategory, sort, setSort, isOut, onAdd, onDelete, onTogglePublic, canManagePublic }) {
-  const categories = ['All categories', 'Pain relief', 'Antibiotic', 'Vitamin', 'Allergy', 'Diabetes', 'Other']
+function StaffSales({ medicines, canViewInventory, onRecord, onSearchInventory, onViewOutOfStock }) {
+  const availableCount = medicines.filter((medicine) => medicine.stock > 0 && !medicine.prescription_required).length
+  const outOfStockCount = medicines.filter((medicine) => medicine.stock === 0).length
   return <>
-    <PageHeading eyebrow={isOut ? 'INVENTORY · RESTOCKING' : 'YOUR SHELVES, AT A GLANCE'} title={isOut ? 'Out of stock' : 'Medicine inventory'} description={isOut ? 'A list of essentials that could use a restock.' : 'Keep your medicines organized, current, and easy to find.'} action={<button className="primary-button" onClick={onAdd}><Icon name="plus" size={16} /> Add medicine</button>} />
+    <PageHeading eyebrow="SALES ENTRY" title="Record a sale." description="Search current stock and record the sale in progress. Past bills, purchase costs, and customer details are restricted to the store owner." action={<button className="primary-button" onClick={onRecord} disabled={!availableCount}><Icon name="plus" size={16} /> New sale</button>} />
+    <div className="stats-grid" data-tour-target="Sales">
+      <StatCard label={canViewInventory ? 'Available medicines' : 'Sellable medicines'} value={availableCount.toLocaleString('en-IN')} change="Currently in stock" caption={canViewInventory ? 'select to search inventory' : 'select to start a sale'} icon="box" tone="mint" onClick={canViewInventory ? onSearchInventory : onRecord} />
+      {canViewInventory && <StatCard label="Out of stock" value={outOfStockCount.toLocaleString('en-IN')} change="Not available to sell" caption="select to review stock" icon="alert" tone="peach" onClick={onViewOutOfStock} />}
+    </div>
+    <section className="panel staff-sales-note"><strong>Transaction history is owner-only.</strong><p>After saving, this page will not show past bill amounts or customer information. The store owner can review historical records.</p></section>
+  </>
+}
+
+function Inventory({ medicines, query, setQuery, onSearch, category, setCategory, sort, setSort, isOut, isDemoMode, onAdd, onDelete, onTogglePublic, onEditLabelInformation, canManageInventory, canManagePublic }) {
+  const categories = ['All categories', 'Pain relief', 'Antibiotic', 'Vitamin', 'Allergy', 'Diabetes', 'Other']
+  const categoryOptions = categories.map((value) => {
+    const count = value === 'All categories'
+      ? medicines.length
+      : medicines.filter((item) => item.category === value).length
+    return { value, label: value, description: `${count} ${count === 1 ? 'medicine' : 'medicines'} shown` }
+  })
+  const mostAtRiskCategory = categories.slice(1)
+    .map((value) => ({
+      value,
+      count: medicines.filter((item) => item.category === value && item.stock <= 20).length,
+    }))
+    .filter((item) => item.count > 0)
+    .sort((left, right) => right.count - left.count)[0]
+  const categorySuggestion = mostAtRiskCategory && {
+    value: mostAtRiskCategory.value,
+    label: `Review ${mostAtRiskCategory.value}`,
+    description: `${mostAtRiskCategory.count} ${mostAtRiskCategory.count === 1 ? 'medicine' : 'medicines'} at 20 units or less`,
+  }
+  const sortOptions = [
+    ...(canManageInventory ? [{ value: 'sales', label: 'Best selling', description: 'Highest recorded sales first' }] : []),
+    { value: 'name', label: 'Name A–Z', description: 'Sort alphabetically by medicine name' },
+    { value: 'stock', label: 'Lowest stock', description: 'Show the fewest units first' },
+  ]
+  return <>
+    <PageHeading eyebrow={isOut ? 'INVENTORY · RESTOCKING' : 'YOUR SHELVES, AT A GLANCE'} title={isOut ? 'Out of stock' : 'Medicine inventory'} description={isOut ? 'A list of essentials that could use a restock.' : canManageInventory ? 'Search and manage your medicine catalog, quantities, and listed prices.' : 'Search medicines and check current stock and listed customer prices.'} action={canManageInventory && <button className="primary-button" onClick={onAdd}><Icon name="plus" size={16} /> Add medicine</button>} />
     <div className="inventory-summary"><div><span className="inventory-summary-icon"><Icon name="box" size={18} /></span><strong>{medicines.length}</strong><span>{isOut ? 'medicines to restock' : 'medicines shown'}</span></div><span className="summary-separator"></span><div><span className="inventory-summary-icon summary-attention"><Icon name="alert" size={18} /></span><strong>{medicines.filter((item) => item.stock <= 20).length}</strong><span>need attention</span></div><span className="inventory-updated"><i className="live-dot"></i> Updated just now</span></div>
     <section className="panel inventory-panel">
-      <div className="inventory-toolbar" data-tour-target={isOut ? 'Out of stock' : 'Inventory'}><div className="search-field"><Icon name="search" size={17} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search medicines, brands, companies..." /></div><div className="toolbar-filters"><label className="filter-control"><Icon name="filter" size={16} /><select value={category} onChange={(event) => setCategory(event.target.value)}>{categories.map((value) => <option key={value}>{value}</option>)}</select></label><label className="sort-control"><span>Sort by</span><select value={sort} onChange={(event) => setSort(event.target.value)}><option value="sales">Best selling</option><option value="name">Name A–Z</option><option value="stock">Lowest stock</option></select></label></div></div>
-      <div className="table-scroll"><table className="data-table"><thead><tr><th>MEDICINE</th><th>COMPANY / BRAND</th><th>CATEGORY</th><th>IN STOCK</th><th>UNIT PRICE</th><th>SALES</th><th>EXPIRY</th><th>PUBLIC</th><th></th></tr></thead><tbody>{medicines.map((item) => <tr key={item.id}><td><div className="medicine-cell"><MedicineThumb tone={item.tone} icon={item.icon} /><div><strong>{item.name}</strong><span>{item.generic}</span></div></div></td><td><div className="company-cell"><strong>{item.company}</strong><span>{item.brand}</span></div></td><td><span className="category-chip">{item.category}</span></td><td><span className={`stock-value ${item.stock === 0 ? 'stock-text-zero' : item.stock <= 20 ? 'stock-text-low' : ''}`}><i></i>{item.stock === 0 ? 'Out of stock' : `${item.stock} units`}</span></td><td className="price-cell">{money(item.price)}</td><td><span className="sales-count">{item.sales} <small>units</small></span></td><td className="expiry-cell">{item.expiry}</td><td>{canManagePublic ? <label className="public-listing-control"><input type="checkbox" checked={Boolean(item.public_listed)} onChange={(event) => onTogglePublic(item.id, event.target.checked)} aria-label={`${item.public_listed ? 'Unlist' : 'List'} ${item.name} ${item.public_listed ? 'from' : 'in'} public store`} />{item.public_listed ? 'Listed' : 'List'}</label> : item.public_listed ? 'Listed' : 'Private'}</td><td><button className="row-delete" title="Remove medicine" aria-label={`Remove ${item.name}`} onClick={() => onDelete(item.id)}><Icon name="close" size={16} /></button></td></tr>)}</tbody></table>
+      <div className="inventory-toolbar" data-tour-target={isOut ? 'Out of stock' : 'Inventory'}>
+        <form className="search-field inventory-search" onSubmit={(event) => { event.preventDefault(); onSearch() }}>
+          <span className="inventory-search-input"><Icon name="search" size={17} /><input value={query} onChange={(event) => setQuery(event.target.value)} aria-label="Search store medicines" /></span>
+          <button type="submit" className="search-submit-button">Search</button>
+        </form>
+        <div className="toolbar-filters">
+          <div className="filter-control"><Icon name="filter" size={16} /><FilterSelect label="Filter medicines by category" value={category} options={categoryOptions} onChange={setCategory} suggestion={categorySuggestion} /></div>
+          <div className="sort-control"><span>Sort by</span><FilterSelect label="Sort medicines" value={canManageInventory ? sort : sort === 'stock' ? 'stock' : 'name'} options={sortOptions} onChange={setSort} suggestion={{ value: 'stock', label: 'Review lowest stock', description: 'Prioritize medicines with fewer units' }} /></div>
+        </div>
+      </div>
+      <div className="table-scroll"><table className="data-table"><thead><tr><th>MEDICINE</th><th>COMPANY / BRAND</th><th>CATEGORY</th><th>IN STOCK</th><th>UNIT PRICE</th>{canManageInventory && <th>SALES</th>}<th>EXPIRY</th><th>MEDICINE INFORMATION</th>{canManagePublic && <th>PUBLIC LISTING</th>}{canManageInventory && <th></th>}</tr></thead><tbody>{medicines.map((item) => <tr key={item.id}><td><div className="medicine-cell"><MedicineThumb tone={item.tone} icon={item.icon} /><div><strong>{item.name}</strong><span>{item.generic}</span></div></div></td><td><div className="company-cell"><strong>{item.company}</strong><span>{item.brand}</span></div></td><td><span className="category-chip">{item.category}</span></td><td><span className={`stock-value ${item.stock === 0 ? 'stock-text-zero' : item.stock <= 20 ? 'stock-text-low' : ''}`}><i></i>{item.stock === 0 ? 'Out of stock' : `${item.stock} units`}</span></td><td className="price-cell">{money(item.price)}</td>{canManageInventory && <td><span className="sales-count">{item.sales} <small>units</small></span></td>}<td className="expiry-cell">{item.expiry}</td><td className="medicine-info-cell"><div className="medicine-info-actions"><MedicineLabelInformation information={item.label_information} medicineName={item.name} />{canManageInventory && <button className="text-button" type="button" onClick={() => onEditLabelInformation(item)}>{isDemoMode ? 'Preview info workflow' : item.label_information ? 'Review / edit' : 'Add verified info'}</button>}</div></td>{canManagePublic && <td><label className="public-listing-control"><input type="checkbox" checked={Boolean(item.public_listed)} onChange={(event) => onTogglePublic(item.id, event.target.checked)} aria-label={`${item.public_listed ? 'Unlist' : 'List'} ${item.name} ${item.public_listed ? 'from' : 'in'} public store`} />{item.public_listed ? 'Listed' : 'List'}</label></td>}{canManageInventory && <td><button className="row-delete" title="Remove medicine" aria-label={`Remove ${item.name}`} onClick={() => onDelete(item.id)}><Icon name="close" size={16} /></button></td>}</tr>)}</tbody></table>
       {medicines.length === 0 && <div className="empty-state"><span className="empty-icon"><Icon name="search" size={22} /></span><strong>No medicines found</strong><p>Try changing your search or category filter.</p></div>}</div>
-      <div className="table-footer"><span>Showing <strong>{medicines.length}</strong> medicines</span><span>Sales ranked by units sold</span></div>
+      <div className="table-footer"><span>Showing <strong>{medicines.length}</strong> medicines</span><span>{canManageInventory ? 'Sales ranked by units sold' : 'Select a medicine to record its current sale'}</span></div>
     </section>
     <div className="footnote-card"><span className="footnote-icon"><Icon name="spark" size={17} /></span><p><strong>A note on keeping things fresh</strong><br />Review stock and expiry dates regularly to help your customers find what they need.</p></div>
   </>
 }
 
+function MedicineLabelInformationDialog({ medicine, isDemoMode, onClose, onSave }) {
+  const information = medicine.label_information || {}
+  const searchQuery = `${medicine.name} ${medicine.brand || ''} ${medicine.company || ''} official manufacturer package insert`.trim()
+  const searchUrl = `https://www.google.com/search?q=${encodeURIComponent(searchQuery)}`
+
+  function submit(event) {
+    event.preventDefault()
+    if (isDemoMode) return
+    const data = new FormData(event.currentTarget)
+    void onSave(medicine, {
+      uses: data.get('uses').toString().trim(),
+      precautions: data.get('precautions').toString().trim(),
+      side_effects: data.get('side_effects').toString().trim(),
+      source_title: data.get('source_title').toString().trim(),
+      source_url: data.get('source_url').toString().trim(),
+      reviewer_name: data.get('reviewer_name').toString().trim(),
+      pharmacist_review_confirmed: data.get('pharmacist_review_confirmed') === 'on',
+    })
+  }
+
+  return <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
+    <form className="medicine-modal label-information-editor" onSubmit={submit}>
+      <div className="modal-heading"><div><span className="section-eyebrow">MANUFACTURER LABEL</span><h2>{medicine.name}</h2></div><button type="button" className="icon-button" onClick={onClose} aria-label="Close"><Icon name="close" /></button></div>
+      <p className="detail-note">Find the official manufacturer package insert, verify the exact product and source, then summarize only its uses, precautions, and possible side effects. Do not enter dose, duration, or treatment instructions; this form does not fetch or generate medical content.</p>
+      {isDemoMode
+        ? <p className="demo-label-info-warning" role="note">This workspace contains synthetic medicines. Do not add or publish medical information for demo records.</p>
+        : <a className="secondary-button label-search-link" href={searchUrl} target="_blank" rel="noopener noreferrer">Search web for package insert <Icon name="arrow" size={14} /></a>}
+      <label>Uses stated in the label<textarea name="uses" required maxLength="3000" defaultValue={information.uses || ''} /></label>
+      <label>Precautions<textarea name="precautions" required maxLength="3000" defaultValue={information.precautions || ''} /></label>
+      <label>Possible side effects<textarea name="side_effects" required maxLength="3000" defaultValue={information.side_effects || ''} /></label>
+      <label>Manufacturer insert title<input name="source_title" required maxLength="200" defaultValue={information.source_title || ''} /></label>
+      <label>Official manufacturer insert URL<input name="source_url" type="url" pattern="https://.*" required maxLength="2048" placeholder="https://manufacturer.example/leaflet.pdf" defaultValue={information.source_url || ''} /></label>
+      <label>Responsible pharmacist name<input name="reviewer_name" required maxLength="120" defaultValue={information.reviewer_name || ''} /></label>
+      <label className="privacy-consent"><input name="pharmacist_review_confirmed" type="checkbox" required /><span>I am the responsible pharmacist and have verified this summary against the official manufacturer insert for this exact product. The app does not verify my credentials.</span></label>
+      <div className="modal-actions"><button type="button" className="secondary-button" onClick={onClose}>Cancel</button><button type="submit" className="primary-button" disabled={isDemoMode}>Save reviewed information</button></div>
+    </form>
+  </div>
+}
+
 function Transactions({ kind, records = [], onRecord }) {
   const isSales = kind === 'Sales'
+  const recordsPanelRef = useRef(null)
+  const focusRecords = () => recordsPanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   const recordedAmount = records.reduce((sum, record) => sum + Number(record.amount || 0), 0)
   const recordedUnits = records.reduce((sum, record) => sum + Number(record.quantity || 0), 0)
   return <>
     <PageHeading eyebrow={isSales ? 'THE MOMENTS THAT MATTER' : 'KEEPING YOUR SHELVES READY'} title={isSales ? 'Sales, thoughtfully tracked.' : 'Purchases & suppliers.'} description={isSales ? 'A clear picture of what your customers are taking home.' : 'Stay on top of incoming stock and supplier orders.'} action={<button className="primary-button" onClick={onRecord}><Icon name="plus" size={16} /> {isSales ? 'Record a sale' : 'Record a received purchase'}</button>} />
-    <div className="stats-grid transaction-stats"><StatCard label={isSales ? 'Recorded sales' : 'Recorded purchases'} value={money(recordedAmount)} change={`${records.length} saved records`} caption={`${recordedUnits} units`} icon={isSales ? 'trend' : 'cart'} tone="mint" /><StatCard label={isSales ? 'Recorded bills' : 'Purchase records'} value={String(records.length).padStart(2, '0')} change="Saved to your store" caption={isSales ? 'customer sales' : 'received purchases'} icon="bookmark" tone="blue" /><StatCard label={isSales ? 'Average recorded bill' : 'Units purchased'} value={isSales ? money(records.length ? Math.round(recordedAmount / records.length) : 0) : recordedUnits.toLocaleString('en-IN')} change={isSales ? 'Per recorded sale' : 'Across saved records'} caption={isSales ? 'based on saved sales' : 'items received'} icon="box" tone="lavender" /><StatCard label="Saved records" value={records.length.toLocaleString('en-IN')} change="Private store data" caption="available to this account" icon="users" tone="peach" /></div>
-    <section className="panel transaction-panel"><div className="panel-heading" data-tour-target={kind}><div><span className="panel-kicker">A LITTLE HISTORY</span><h2>{isSales ? 'Recent sales' : 'Recent purchases'}</h2></div><span className="channel-tag">{records.length} saved</span></div>
+    <div className="stats-grid transaction-stats"><StatCard label={isSales ? 'Recorded sales' : 'Recorded purchases'} value={money(recordedAmount)} change={`${records.length} saved records`} caption={`${recordedUnits} units · select to review`} icon={isSales ? 'trend' : 'cart'} tone="mint" onClick={focusRecords} /><StatCard label={isSales ? 'Recorded bills' : 'Purchase records'} value={String(records.length).padStart(2, '0')} change="Saved to your store" caption={`${isSales ? 'customer sales' : 'received purchases'} · select to review`} icon="bookmark" tone="blue" onClick={focusRecords} /><StatCard label={isSales ? 'Average recorded bill' : 'Units purchased'} value={isSales ? money(records.length ? Math.round(recordedAmount / records.length) : 0) : recordedUnits.toLocaleString('en-IN')} change={isSales ? 'Per recorded sale' : 'Across saved records'} caption={`${isSales ? 'based on saved sales' : 'items received'} · select to review`} icon="box" tone="lavender" onClick={focusRecords} /><StatCard label="Saved records" value={records.length.toLocaleString('en-IN')} change="Private store data" caption="select to review this account" icon="users" tone="peach" onClick={focusRecords} /></div>
+    <section ref={recordsPanelRef} className="panel transaction-panel"><div className="panel-heading" data-tour-target={kind}><div><span className="panel-kicker">A LITTLE HISTORY</span><h2>{isSales ? 'Recent sales' : 'Recent purchases'}</h2></div><span className="channel-tag">{records.length} saved</span></div>
       {records.length ? <table className="data-table"><thead><tr><th>{isSales ? 'BILL / CUSTOMER' : 'ORDER / SUPPLIER'}</th><th>ITEMS</th><th>DATE & TIME</th><th>PAYMENT</th><th>AMOUNT</th><th>STATUS</th></tr></thead><tbody>{records.map((record) => <tr key={record.id}><td><div className="company-cell"><strong>{record.reference}</strong><span>{isSales ? record.customer || 'Walk-in customer' : record.company}</span></div></td><td>{record.quantity} × {record.medicine}</td><td className="expiry-cell">{record.date}</td><td><span className="category-chip">{record.payment}</span></td><td className="price-cell">{money(record.amount)}</td><td><span className="status-pill status-done">{record.status}</span></td></tr>)}</tbody></table> : <div className="empty-state"><span className="empty-icon"><Icon name={isSales ? 'receipt' : 'cart'} size={22} /></span><strong>No saved records yet</strong><p>Records you enter for this store will appear here.</p></div>}
     </section>
     <div className="footnote-card"><span className="footnote-icon"><Icon name="spark" size={17} /></span><p><strong>{isSales ? 'Every visit is a relationship.' : 'A little planning goes a long way.'}</strong><br />{isSales ? 'Saved sales update stock and units sold. Only enter customer details that are necessary for your store.' : 'Received purchases update on-hand stock and are saved to your store account.'}</p></div>
@@ -1246,10 +1792,10 @@ function Bills({ sales, purchases, onPrintBill, onRecordSale, onRecordPurchase }
   return <>
     <PageHeading eyebrow="YOUR STORE'S FINANCIAL RECORDS" title="Bills & transaction history." description="Print a customer-ready receipt or review sales and received purchases saved to your store account." action={<button className="primary-button" onClick={recordAction}><Icon name="plus" size={16} /> {isSales ? 'Record a sale' : 'Record a purchase'}</button>} />
     <div className="stats-grid bills-stats">
-      <StatCard label="Sales bills" value={sales.length.toLocaleString('en-IN')} change="Saved customer sales" caption={money(salesTotal)} icon="receipt" tone="mint" />
-      <StatCard label="Purchase records" value={purchases.length.toLocaleString('en-IN')} change="Received stock entries" caption={money(purchasesTotal)} icon="cart" tone="blue" />
-      <StatCard label="Sales total" value={money(salesTotal)} change="Across saved bills" caption={`${sales.reduce((sum, record) => sum + Number(record.quantity || 0), 0).toLocaleString('en-IN')} units sold`} icon="trend" tone="lavender" />
-      <StatCard label="Purchases total" value={money(purchasesTotal)} change="Across saved purchases" caption={`${purchases.reduce((sum, record) => sum + Number(record.quantity || 0), 0).toLocaleString('en-IN')} units received`} icon="box" tone="peach" />
+      <StatCard label="Sales bills" value={sales.length.toLocaleString('en-IN')} change="Saved customer sales" caption={`${money(salesTotal)} · select to view`} icon="receipt" tone="mint" onClick={() => setView('sales')} />
+      <StatCard label="Purchase records" value={purchases.length.toLocaleString('en-IN')} change="Received stock entries" caption={`${money(purchasesTotal)} · select to view`} icon="cart" tone="blue" onClick={() => setView('purchases')} />
+      <StatCard label="Sales total" value={money(salesTotal)} change="Across saved bills" caption={`${sales.reduce((sum, record) => sum + Number(record.quantity || 0), 0).toLocaleString('en-IN')} units sold · select to view`} icon="trend" tone="lavender" onClick={() => setView('sales')} />
+      <StatCard label="Purchases total" value={money(purchasesTotal)} change="Across saved purchases" caption={`${purchases.reduce((sum, record) => sum + Number(record.quantity || 0), 0).toLocaleString('en-IN')} units received · select to view`} icon="box" tone="peach" onClick={() => setView('purchases')} />
     </div>
     <section className="panel transaction-panel bills-panel">
       <div className="panel-heading bills-heading" data-tour-target="Bills">
@@ -1279,10 +1825,15 @@ function PrintableBill({ record }) {
 }
 
 function Orders({ orders, onConnect, onSelectOrder }) {
+  const ordersPanelRef = useRef(null)
+  const openOrders = () => {
+    if (orders.length) ordersPanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    else onConnect()
+  }
   return <>
     <PageHeading eyebrow="FROM YOUR ONLINE CHANNELS" title="Online orders." description="Review order data only after an authorized provider integration is connected." action={<button className="secondary-button" onClick={onConnect}><Icon name="link" size={16} /> Connections</button>} />
-    <div className="stats-grid"><StatCard label="Orders received" value={String(orders.length).padStart(2, '0')} change="Provider feed only" caption="no channel connected" icon="globe" tone="mint" /><StatCard label="Ready to pack" value={String(orders.filter((order) => order.status.toLowerCase().includes('pack')).length).padStart(2, '0')} change="From connected channels" caption="when available" icon="box" tone="blue" /><StatCard label="In progress" value={String(orders.filter((order) => !order.status.toLowerCase().includes('pack')).length).padStart(2, '0')} change="From connected channels" caption="when available" icon="trend" tone="lavender" /><StatCard label="Order value" value={money(orders.reduce((sum, order) => sum + Number(order.amountValue || 0), 0))} change="Received orders" caption="connected channels only" icon="cart" tone="peach" /></div>
-    <section className="panel transaction-panel"><div className="panel-heading" data-tour-target="Online orders"><div><span className="panel-kicker">CONNECTED PROVIDER DATA</span><h2>Recent online orders</h2></div><span className="channel-tag">No channel connected</span></div>{orders.length ? <table className="data-table"><thead><tr><th>ORDER</th><th>CUSTOMER</th><th>ITEMS</th><th>PLACED</th><th>AMOUNT</th><th>STATUS</th><th></th></tr></thead><tbody>{orders.map((order) => <tr key={order.id}><td><strong>{order.id}</strong></td><td>{order.customer}</td><td>{order.items}</td><td className="expiry-cell">{order.time}</td><td className="price-cell">{order.amount}</td><td><span className="status-pill status-pending">{order.status}</span></td><td><button className="text-button" onClick={() => onSelectOrder(order)}>View <Icon name="arrow" size={13} /></button></td></tr>)}</tbody></table> : <div className="empty-state"><span className="empty-icon"><Icon name="globe" size={22} /></span><strong>No online orders</strong><p>Orders will appear here only after a secure provider integration is configured.</p></div>}</section>
+    <div className="stats-grid"><StatCard label="Orders received" value={String(orders.length).padStart(2, '0')} change="Provider feed only" caption={orders.length ? 'select to review orders' : 'select to connect a provider'} icon="globe" tone="mint" onClick={openOrders} /><StatCard label="Ready to pack" value={String(orders.filter((order) => order.status.toLowerCase().includes('pack')).length).padStart(2, '0')} change="From connected channels" caption={orders.length ? 'select to review orders' : 'select to connect a provider'} icon="box" tone="blue" onClick={openOrders} /><StatCard label="In progress" value={String(orders.filter((order) => !order.status.toLowerCase().includes('pack')).length).padStart(2, '0')} change="From connected channels" caption={orders.length ? 'select to review orders' : 'select to connect a provider'} icon="trend" tone="lavender" onClick={openOrders} /><StatCard label="Order value" value={money(orders.reduce((sum, order) => sum + Number(order.amountValue || 0), 0))} change="Received orders" caption={orders.length ? 'select to review orders' : 'select to connect a provider'} icon="cart" tone="peach" onClick={openOrders} /></div>
+    <section ref={ordersPanelRef} className="panel transaction-panel"><div className="panel-heading" data-tour-target="Online orders"><div><span className="panel-kicker">CONNECTED PROVIDER DATA</span><h2>Recent online orders</h2></div><span className="channel-tag">No channel connected</span></div>{orders.length ? <table className="data-table"><thead><tr><th>ORDER</th><th>CUSTOMER</th><th>ITEMS</th><th>PLACED</th><th>AMOUNT</th><th>STATUS</th><th></th></tr></thead><tbody>{orders.map((order) => <tr key={order.id}><td><strong>{order.id}</strong></td><td>{order.customer}</td><td>{order.items}</td><td className="expiry-cell">{order.time}</td><td className="price-cell">{order.amount}</td><td><span className="status-pill status-pending">{order.status}</span></td><td><button className="text-button" onClick={() => onSelectOrder(order)}>View <Icon name="arrow" size={13} /></button></td></tr>)}</tbody></table> : <div className="empty-state"><span className="empty-icon"><Icon name="globe" size={22} /></span><strong>No online orders</strong><p>Orders will appear here only after a secure provider integration is configured.</p></div>}</section>
     <div className="integration-note"><Icon name="alert" size={18} /><div><strong>External orders are not connected.</strong><p>This workspace does not yet receive online orders. Do not rely on this page as a live provider feed.</p></div></div>
   </>
 }
@@ -1412,23 +1963,71 @@ function TourDialog({ step, steps, onMove, onClose }) {
   return <div className="tour-backdrop"><section className="tour-dialog" style={position ? { top: position.top, left: position.left, transform: 'none' } : undefined} role="dialog" aria-modal="false" aria-labelledby="tour-title" aria-describedby="tour-description"><div className="tour-feature-icon"><Icon name={current.icon} size={22} /></div><h2 id="tour-title">{current.page}</h2><p id="tour-description">{current.description}</p><div className="tour-actions"><button className="secondary-button" onClick={() => onMove(-1)} disabled={step === 0}><Icon name="arrowLeft" size={13} /> Back</button><button className="tour-skip" onClick={onClose}>Exit tour</button><button className="primary-button" onClick={() => onMove(1)} disabled={step === steps.length - 1}>Next section <Icon name="arrow" size={14} /></button></div></section></div>
 }
 
-function Customers({ sales }) {
+function Customers({ sales, onStartNewSale }) {
+  const [search, setSearch] = useState('')
+  const [expandedCustomerKey, setExpandedCustomerKey] = useState('')
+  const historyPanelRef = useRef(null)
+  const customerSearchRef = useRef(null)
+  const focusCustomerHistory = () => {
+    historyPanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    customerSearchRef.current?.focus({ preventScroll: true })
+  }
   const groupedCustomers = Object.values(sales.reduce((groups, sale) => {
-    const name = sale.customer?.trim()
-    if (!name) return groups
-    const key = (sale.phone?.trim() || name).toLowerCase()
-    const customer = groups[key] || { name, phone: sale.phone || '', visits: 0, total: 0, lastVisit: sale.createdAt || sale.date }
+    const name = sale.customer?.trim() || ''
+    const phone = sale.phone?.trim() || ''
+    if (!name && !phone) return groups
+    const key = (phone || name).toLowerCase()
+    const customer = groups[key] || { key, name: name || 'Customer (name not provided)', phone, visits: 0, total: 0, lastVisit: sale.createdAt || sale.date, purchases: [] }
     customer.visits += 1
     customer.total += Number(sale.amount || 0)
     if (Date.parse(sale.createdAt || sale.date) > Date.parse(customer.lastVisit)) customer.lastVisit = sale.createdAt || sale.date
+    customer.purchases.push({
+      medicine: sale.medicine,
+      quantity: sale.quantity,
+      date: sale.createdAt || sale.date,
+      reference: sale.reference,
+    })
     groups[key] = customer
     return groups
   }, {})).sort((a, b) => Date.parse(b.lastVisit) - Date.parse(a.lastVisit))
+  const matchingCustomers = groupedCustomers.filter((person) => `${person.name} ${person.phone}`.toLowerCase().includes(search.trim().toLowerCase()))
+  const toggleCustomerHistory = (key) => setExpandedCustomerKey((current) => current === key ? '' : key)
   return <>
-    <PageHeading eyebrow="CUSTOMER RECORDS" title="Customers." description="Customer details appear here only when you choose to add them to a sale." />
-    <div className="stats-grid"><StatCard label="Saved customers" value={groupedCustomers.length.toLocaleString('en-IN')} change="From recorded sales" caption="with a customer name" icon="users" tone="mint" /><StatCard label="Recorded visits" value={groupedCustomers.reduce((sum, customer) => sum + customer.visits, 0).toLocaleString('en-IN')} change="Saved sales" caption="with customer details" icon="trend" tone="blue" /><StatCard label="Customer sales total" value={money(groupedCustomers.reduce((sum, customer) => sum + customer.total, 0))} change="From saved transactions" caption="not a clinical record" icon="receipt" tone="peach" /><StatCard label="Data minimization" value="Recommended" change="Store only what is needed" caption="avoid health details" icon="alert" tone="lavender" /></div>
-    <section className="panel transaction-panel"><div className="panel-heading" data-tour-target="Customers"><div><span className="panel-kicker">CUSTOMER DETAILS FROM SALES</span><h2>Recent customers</h2></div></div>{groupedCustomers.length ? <table className="data-table"><thead><tr><th>CUSTOMER</th><th>PHONE</th><th>LAST VISIT</th><th>VISITS</th><th>TOTAL PURCHASES</th></tr></thead><tbody>{groupedCustomers.map((person, index) => <tr key={person.phone || person.name}><td><div className="customer-cell"><span className={`customer-avatar avatar-${['mint', 'lavender', 'peach', 'blue'][index % 4]}`}>{person.name.split(/\s+/).map((part) => part[0]).join('').slice(0, 2).toUpperCase()}</span><strong>{person.name}</strong></div></td><td>{person.phone || 'Not provided'}</td><td className="expiry-cell">{new Date(person.lastVisit).toLocaleDateString('en-IN')}</td><td>{person.visits}</td><td className="price-cell">{money(person.total)}</td></tr>)}</tbody></table> : <div className="empty-state"><span className="empty-icon"><Icon name="users" size={22} /></span><strong>No customer records</strong><p>Customer details added to sales appear here. Avoid storing health information that is not necessary.</p></div>}</section>
-    <div className="footnote-card"><span className="footnote-icon"><Icon name="alert" size={17} /></span><p><strong>Protect customer privacy.</strong><br />Only collect contact details when needed. This screen is not a clinical record system; do not enter diagnoses, prescriptions, or other sensitive health notes.</p></div>
+    <PageHeading eyebrow="CONSENTED CUSTOMER RECORDS" title="Customer purchase history." description="Search prior sale records for reference. History never recommends or automatically adds a medicine to a new sale." />
+    <div className="stats-grid">
+      <StatCard label="Saved customers" value={groupedCustomers.length.toLocaleString('en-IN')} change="From recorded sales" caption="with consented contact details" icon="users" tone="mint" onClick={focusCustomerHistory} />
+      <StatCard label="Recorded visits" value={groupedCustomers.reduce((sum, customer) => sum + customer.visits, 0).toLocaleString('en-IN')} change="Saved sales" caption="with customer details" icon="trend" tone="blue" onClick={focusCustomerHistory} />
+      <StatCard label="Customer sales total" value={money(groupedCustomers.reduce((sum, customer) => sum + customer.total, 0))} change="From saved transactions" caption="not a clinical record" icon="receipt" tone="peach" onClick={focusCustomerHistory} />
+      <StatCard label="Data minimization" value="Recommended" change="Store only what is needed" caption="avoid health details" icon="alert" tone="lavender" onClick={focusCustomerHistory} />
+    </div>
+    <section ref={historyPanelRef} className="panel transaction-panel customer-history-panel">
+      <div className="panel-heading" data-tour-target="Customer history">
+        <div><span className="panel-kicker">OWNER-ONLY CUSTOMER DETAILS</span><h2>Search customers</h2></div>
+        <label className="customer-search"><Icon name="search" size={15} /><input ref={customerSearchRef} type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Name or phone number" aria-label="Search customer name or phone" /></label>
+      </div>
+      {groupedCustomers.length ? matchingCustomers.length
+        ? <table className="data-table">
+          <thead><tr><th>CUSTOMER · SELECT TO VIEW HISTORY</th><th>PHONE</th><th>LAST VISIT</th><th>VISITS</th><th>TOTAL PURCHASES</th></tr></thead>
+          <tbody>{matchingCustomers.map((person, index) => <Fragment key={person.key}>
+            <tr className="customer-history-record" onClick={() => toggleCustomerHistory(person.key)}>
+              <td><button type="button" className="customer-history-toggle" aria-expanded={expandedCustomerKey === person.key}><span className={`customer-avatar avatar-${['mint', 'lavender', 'peach', 'blue'][index % 4]}`}>{person.name.split(/\s+/).map((part) => part[0]).join('').slice(0, 2).toUpperCase()}</span><span><strong>{person.name}</strong><small>{expandedCustomerKey === person.key ? 'Hide purchase history' : 'View purchase history'}</small></span></button></td>
+              <td>{person.phone || 'Not provided'}</td>
+              <td className="expiry-cell">{new Date(person.lastVisit).toLocaleDateString('en-IN')}</td>
+              <td>{person.visits}</td>
+              <td className="price-cell">{money(person.total)}</td>
+            </tr>
+            {expandedCustomerKey === person.key && <tr className="customer-history-row"><td colSpan="5"><div className="customer-history-detail">
+              <strong>Previous sale items · {person.purchases.length} records</strong>
+              <p>Reference only. Confirm the exact medicine, strength, quantity, current need, and prescription eligibility with the customer and responsible pharmacist before every sale. Nothing is auto-selected or dispensed from this history.</p>
+              <ul>{person.purchases.slice().sort((a, b) => Date.parse(b.date) - Date.parse(a.date)).map((purchase, purchaseIndex) => <li key={`${purchase.reference || purchase.date}-${purchaseIndex}`}><span>{new Date(purchase.date).toLocaleDateString('en-IN')}</span><strong>{purchase.quantity} × {purchase.medicine}</strong><small>{purchase.reference}</small></li>)}</ul>
+              <button type="button" className="secondary-button" onClick={onStartNewSale}>Start a new sale · recheck each item</button>
+            </div></td></tr>}
+          </Fragment>)}</tbody>
+        </table>
+        : <div className="empty-state"><strong>No matching customers</strong><p>Try a different name or phone number.</p></div>
+        : <div className="empty-state"><span className="empty-icon"><Icon name="users" size={22} /></span><strong>No customer records</strong><p>Customer details appear here only when they explicitly agree to have them stored with a sale.</p></div>}
+    </section>
+    <div className="footnote-card"><span className="footnote-icon"><Icon name="alert" size={17} /></span><p><strong>Protect customer privacy.</strong><br />Only the store owner can view these records. Keep customer contact and sale history only for the configured retention period. Do not store diagnoses, prescriptions, dosage instructions, or clinical notes.</p></div>
   </>
 }
 
@@ -1461,8 +2060,8 @@ function PrivacyPage({ storeName, privacySettings, auditEvents, privacyRequests,
     <PageHeading eyebrow="PRIVACY & DATA CONTROLS" title="Privacy, with a clear paper trail." description="Review your data, honor verified customer requests, and configure retention for this store." action={<button className="secondary-button" onClick={onExportStore}><Icon name="download" size={15} /> Export store data</button>} />
     <section className="privacy-notice panel">
       <div className="panel-heading"><div><span className="panel-kicker">CUSTOMER PRIVACY NOTICE · {customerPrivacyNoticeVersion}</span><h2>What this workspace stores</h2></div></div>
-      <p><strong>{storeName || 'Your store'}</strong> uses the store dashboard to manage inventory and sales. If a customer agrees, their name and/or phone number may be stored with the medicine and sale record so the store can keep its transaction history and customer visit summaries. Customer contact data is optional; do not record diagnoses, prescriptions, or clinical notes.</p>
-      <p>Store data is held in the configured store database and is accessible according to the store owner and staff access controls. Data is not used for advertising by this app. The store operator must provide the customer with this notice, explain the purpose, and obtain an affirmative choice before entering contact information. The store operator is responsible for a valid privacy contact, lawful basis, notices, vendor contracts, and any local language/version requirements.</p>
+      <p><strong>{storeName || 'Your store'}</strong> uses the store dashboard to manage inventory and sales. If a customer explicitly agrees, their name and/or phone number may be stored with the medicine and sale record for transaction history and an owner-only previous-purchase reference on future visits. That history is not a recommendation and never approves or dispenses medicine. Customer contact data is optional; do not record diagnoses, prescriptions, dosage instructions, or clinical notes.</p>
+      <p>Store data is held in the configured store database and is accessible according to the store owner and staff section grants. Staff receive only owner-granted inventory and/or current sales-entry access; customer details, transaction history, bills, purchases, reports, privacy tools, and team management remain owner-only. Data is not used for advertising by this app. The store operator must provide the customer with this notice, explain the purpose, and obtain an affirmative choice before entering contact information. The store operator is responsible for a valid privacy contact, lawful basis, notices, vendor contracts, and any local language/version requirements.</p>
       <p>Customer contact fields are scheduled for anonymization after the configured period without another recorded sale. De-identified transactions may remain until the configured transaction expiry; an unset expiry means they are retained until the operator changes the setting. Verified requests can remove customer contact fields while preserving transaction details. This notice is a product disclosure, not legal advice or a compliance certification.</p>
     </section>
 
@@ -1530,22 +2129,72 @@ function NewMedicines({ onSave, notes }) {
   </>
 }
 
-function Reports({ stockCount, sales, purchases }) {
-  const months = Array.from({ length: 12 }, (_, index) => {
+function Reports({ stockCount, sales, purchases, onOpenInventory }) {
+  const [range, setRange] = useState('12m')
+  const [series, setSeries] = useState('all')
+  const [today] = useState(() => {
     const date = new Date()
-    date.setDate(1)
-    date.setMonth(date.getMonth() - (11 - index))
-    const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`
-    const total = (records) => records.filter((record) => (record.createdAt || '').slice(0, 7) === key).reduce((sum, record) => sum + Number(record.amount || 0), 0)
-    return { key, label: date.toLocaleDateString('en-IN', { month: 'short' }), sales: total(sales), purchases: total(purchases) }
+    date.setHours(0, 0, 0, 0)
+    return date
   })
-  const maxAmount = Math.max(1, ...months.flatMap((month) => [month.sales, month.purchases]))
-  const salesTotal = sales.reduce((sum, record) => sum + Number(record.amount || 0), 0)
-  const purchasesTotal = purchases.reduce((sum, record) => sum + Number(record.amount || 0), 0)
+  const previousMonthDays = new Date(today.getFullYear(), today.getMonth(), 0).getDate()
+  const oneMonthAgo = new Date(today.getFullYear(), today.getMonth() - 1, Math.min(today.getDate(), previousMonthDays))
+  const rangeStart = range === '12m'
+    ? new Date(today.getFullYear(), today.getMonth() - 11, 1)
+    : range === '7d'
+      ? new Date(today.getFullYear(), today.getMonth(), today.getDate() - 6)
+      : oneMonthAgo
+  const rangeEnd = new Date(today)
+  rangeEnd.setDate(rangeEnd.getDate() + 1)
+  const rangeLabels = { '7d': 'Last 7 days', '1m': 'Last 1 month', '12m': 'Last 12 months' }
+  const daysInRange = Math.floor((today.getTime() - rangeStart.getTime()) / 86_400_000) + 1
+  const dateFor = (record) => {
+    const value = record.createdAt || record.date
+    const date = value ? new Date(value) : null
+    return date && !Number.isNaN(date.getTime()) ? date : null
+  }
+  const inRange = (record) => {
+    const date = dateFor(record)
+    return date && date >= rangeStart && date < rangeEnd
+  }
+  const rangeSales = sales.filter(inRange)
+  const rangePurchases = purchases.filter(inRange)
+  const totalFor = (records) => records.reduce((sum, record) => sum + Number(record.amount || 0), 0)
+  const bucketCount = range === '12m' ? 12 : range === '1m' ? Math.ceil(daysInRange / 7) : 7
+  const buckets = Array.from({ length: bucketCount }, (_, index) => {
+    let start
+    let end
+    let label
+    if (range === '12m') {
+      start = new Date(today.getFullYear(), today.getMonth() - 11 + index, 1)
+      end = new Date(start.getFullYear(), start.getMonth() + 1, 1)
+      label = start.toLocaleDateString('en-IN', { month: 'short' })
+    } else {
+      start = new Date(rangeStart)
+      start.setDate(start.getDate() + index * (range === '1m' ? 7 : 1))
+      end = new Date(start)
+      end.setDate(end.getDate() + (range === '1m' ? 7 : 1))
+      label = range === '1m' ? `Week ${index + 1}` : start.toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric' })
+    }
+    const amountInBucket = (records) => records.filter((record) => {
+      const date = dateFor(record)
+      return date && date >= start && date < end
+    }).reduce((sum, record) => sum + Number(record.amount || 0), 0)
+    return { key: `${range}-${index}`, label, sales: amountInBucket(rangeSales), purchases: amountInBucket(rangePurchases) }
+  })
+  const showSales = series !== 'purchases'
+  const showPurchases = series !== 'sales'
+  const maxAmount = Math.max(1, ...buckets.flatMap((bucket) => [
+    ...(showSales ? [bucket.sales] : []),
+    ...(showPurchases ? [bucket.purchases] : []),
+  ]))
+  const salesTotal = totalFor(rangeSales)
+  const purchasesTotal = totalFor(rangePurchases)
+  const visibleRecordCount = (showSales ? rangeSales.length : 0) + (showPurchases ? rangePurchases.length : 0)
   return <>
     <PageHeading eyebrow="THE BIGGER PICTURE" title="Your store, in perspective." description="A clear look at how your sales, purchases, and shelves are doing." />
-    <div className="stats-grid"><StatCard label="Total sales" value={money(salesTotal)} change={`${sales.length} recorded bills`} caption="saved transactions" icon="trend" tone="mint" /><StatCard label="Total purchases" value={money(purchasesTotal)} change={`${purchases.length} received purchases`} caption="saved transactions" icon="cart" tone="peach" /><StatCard label="Available units" value={stockCount.toLocaleString('en-IN')} change="Across all medicines" caption="inventory on hand" icon="box" tone="blue" /><StatCard label="Saved transactions" value={(sales.length + purchases.length).toLocaleString('en-IN')} change="Sales and purchases" caption="in this store account" icon="chart" tone="lavender" /></div>
-    <section className="panel report-panel"><div className="panel-heading" data-tour-target="Reports"><div><span className="panel-kicker">RECORDED TRANSACTIONS</span><h2>Sales & purchases</h2></div><span className="channel-tag">Last 12 months</span></div><div className="report-chart">{months.map((month) => <div className="report-chart-group" key={month.key}><div className="report-bars"><span style={{ height: `${month.sales ? month.sales / maxAmount * 100 : 0}%` }}></span><i style={{ height: `${month.purchases ? month.purchases / maxAmount * 100 : 0}%` }}></i></div><small>{month.label}</small></div>)}</div><div className="report-legend"><span><i className="legend-dot"></i> Sales</span><span><i className="legend-dot legend-purchase"></i> Purchases</span></div></section>
+    <div className="stats-grid"><StatCard label="Total sales" value={money(salesTotal)} change={`${rangeSales.length} recorded bills · ${rangeLabels[range]}`} caption="select to show sales" icon="trend" tone="mint" selected={series === 'sales'} onClick={() => setSeries('sales')} /><StatCard label="Total purchases" value={money(purchasesTotal)} change={`${rangePurchases.length} received purchases · ${rangeLabels[range]}`} caption="select to show purchases" icon="cart" tone="peach" selected={series === 'purchases'} onClick={() => setSeries('purchases')} /><StatCard label="Available units" value={stockCount.toLocaleString('en-IN')} change="Across all medicines" caption="select to review inventory" icon="box" tone="blue" onClick={onOpenInventory} /><StatCard label="Saved transactions" value={(rangeSales.length + rangePurchases.length).toLocaleString('en-IN')} change={`Sales and purchases · ${rangeLabels[range]}`} caption="select to show both series" icon="chart" tone="lavender" selected={series === 'all'} onClick={() => setSeries('all')} /></div>
+    <section className="panel report-panel"><div className="panel-heading" data-tour-target="Reports"><div><span className="panel-kicker">RECORDED TRANSACTIONS</span><h2>Sales & purchases</h2></div><div className="report-period"><FilterSelect label="Filter reports by date range" value={range} options={[{ value: '7d', label: 'Last 7 days', description: 'Focus on the most recent activity' }, { value: '1m', label: 'Last 1 month', description: 'Review recent monthly activity' }, { value: '12m', label: 'Last 12 months', description: 'See the longer-term pattern' }]} onChange={setRange} /></div></div>{visibleRecordCount ? <div className="report-chart">{buckets.map((bucket) => <div className="report-chart-group" key={bucket.key}><div className="report-bars">{showSales && <span title={`Sales: ${money(bucket.sales)}`} style={{ height: `${bucket.sales ? bucket.sales / maxAmount * 100 : 0}%` }}></span>}{showPurchases && <i title={`Purchases: ${money(bucket.purchases)}`} style={{ height: `${bucket.purchases ? bucket.purchases / maxAmount * 100 : 0}%` }}></i>}</div><small>{bucket.label}</small></div>)}</div> : <div className="report-empty">No saved {series === 'all' ? 'sales or purchases' : series} in {rangeLabels[range].toLowerCase()}.</div>}<div className="report-legend"><button type="button" aria-pressed={series === 'sales'} onClick={() => setSeries(series === 'sales' ? 'all' : 'sales')}><i className="legend-dot"></i> Sales</button><button type="button" aria-pressed={series === 'purchases'} onClick={() => setSeries(series === 'purchases' ? 'all' : 'purchases')}><i className="legend-dot legend-purchase"></i> Purchases</button></div></section>
     <div className="footnote-card"><span className="footnote-icon"><Icon name="chart" size={17} /></span><p><strong>Reports use saved records.</strong><br />No projected, sample, or illustrative totals are shown. Confirm reports against your original accounting records.</p></div>
   </>
 }
@@ -1565,11 +2214,17 @@ function InsightCard({ icon, tone, tag, title, description, onSelect }) {
   return <article className="panel insight-detail" role="button" tabIndex={0} aria-label={`View insight: ${title}`} onClick={onSelect} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onSelect() } }}><span className={`stat-icon icon-${tone}`}><Icon name={icon} size={17} /></span><span className="panel-kicker">{tag}</span><h3>{title}</h3><p>{description}</p><span className="text-button">View details <Icon name="arrow" size={14} /></span></article>
 }
 
-function TransactionDialog({ type, medicines, initialCompany, initialMedicineId, privacySettings, allowCustomerDetails, onClose, onSave }) {
-  const [medicineId, setMedicineId] = useState(String(initialMedicineId || medicines.find((item) => item.company === initialCompany)?.id || medicines[0]?.id || ''))
-  const selectedMedicine = medicines.find((item) => item.id === Number(medicineId))
-  const [unitPrice, setUnitPrice] = useState(String(selectedMedicine?.price || ''))
+function TransactionDialog({ type, medicines, initialCompany, initialMedicineId, privacySettings, allowCustomerDetails, allowPrescriptionSales, onClose, onOpenPrivacySettings, onSave }) {
   const isPurchase = type === 'purchase'
+  const availableMedicines = isPurchase ? medicines : medicines.filter((item) => item.stock > 0 && (allowPrescriptionSales || !item.prescription_required))
+  const initialMedicine = isPurchase
+    ? availableMedicines.find((item) => item.id === Number(initialMedicineId))
+      || availableMedicines.find((item) => item.company === initialCompany)
+      || availableMedicines[0]
+    : undefined
+  const [medicineId, setMedicineId] = useState(String(initialMedicine?.id || ''))
+  const selectedMedicine = availableMedicines.find((item) => item.id === Number(medicineId))
+  const [unitPrice, setUnitPrice] = useState(String(selectedMedicine?.price || ''))
 
   function submit(event) {
     event.preventDefault()
@@ -1582,31 +2237,36 @@ function TransactionDialog({ type, medicines, initialCompany, initialMedicineId,
       customer: formData.get('customer'),
       phone: formData.get('phone'),
       customerConsent: formData.get('customerConsent') === 'on',
+      pharmacistReviewCompleted: formData.get('pharmacistReviewCompleted') === 'on',
     })
   }
 
   return <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
     <form className="medicine-modal transaction-modal" onSubmit={submit}>
       <div className="modal-heading"><div><span className="section-eyebrow">{isPurchase ? 'RECEIVED STOCK' : 'CUSTOMER SALE'}</span><h2>{isPurchase ? 'Record a purchase' : 'Record a sale'}</h2></div><button type="button" className="icon-button" onClick={onClose} aria-label="Close"><Icon name="close" /></button></div>
-      <label>Medicine<select required value={medicineId} onChange={(event) => { setMedicineId(event.target.value); setUnitPrice(String(medicines.find((item) => item.id === Number(event.target.value))?.price || '')) }}>{medicines.map((item) => <option value={item.id} key={item.id}>{item.name} · {item.company || 'Company not listed'} ({item.stock} in stock)</option>)}</select></label>
+      <label>Medicine<select required disabled={!availableMedicines.length} value={medicineId} onChange={(event) => { setMedicineId(event.target.value); setUnitPrice(String(availableMedicines.find((item) => item.id === Number(event.target.value))?.price || '')) }}>{!isPurchase && <option value="">Select a medicine</option>}{availableMedicines.map((item) => <option value={item.id} key={item.id}>{item.name} · {item.company || 'Company not listed'} ({item.stock} in stock)</option>)}</select></label>
+      {!availableMedicines.length && <p className="detail-note" role="status">{isPurchase ? 'Add a medicine to the inventory before recording a purchase.' : allowPrescriptionSales ? 'No in-stock medicines are available to sell.' : 'No in-stock non-prescription medicines are available. Ask the owner/pharmacist to handle prescription-required items.'}</p>}
       {selectedMedicine && <div className="transaction-stock-note"><Icon name="box" size={15} /> Current stock <strong>{selectedMedicine.stock}</strong> · {selectedMedicine.company || 'Company not listed'}</div>}
       <div className="form-row"><label>Quantity<input required name="quantity" type="number" min="1" step="1" placeholder="Units" /></label><label>Unit {isPurchase ? 'cost' : 'price'} (₹)<input required name="unitPrice" type="number" min="0.01" step="0.01" value={unitPrice} onChange={(event) => setUnitPrice(event.target.value)} placeholder="0.00" /></label></div>
-      {isPurchase ? <label>Supplier / company<input value={selectedMedicine?.company || initialCompany} readOnly /></label> : allowCustomerDetails ? <><div className="form-row"><label>Customer name<input name="customer" maxLength="100" autoComplete="off" placeholder="Optional" /></label><label>Phone number<input name="phone" type="tel" maxLength="32" autoComplete="off" placeholder="Optional" /></label></div><label className="privacy-consent"><input name="customerConsent" type="checkbox" disabled={!privacySettings.privacy_contact_email} /> <span>I confirm the customer was told that their contact details will be stored with this medicine sale for store record keeping, for up to {privacySettings.customer_retention_months} months of inactivity, and explicitly agreed. Privacy contact: {privacySettings.privacy_contact_email || 'not configured'}.</span></label>{!privacySettings.privacy_contact_email && <div className="detail-note">Configure a monitored privacy contact email under Privacy & data before saving customer details.</div>}<div className="detail-note">Leave customer details blank if they do not agree. Do not enter diagnoses, prescriptions, or clinical notes. Notice version {customerPrivacyNoticeVersion}.</div></> : <div className="detail-note">Customer contact details are restricted to the store owner. Do not enter customer-identifying information here.</div>}
+      {!isPurchase && selectedMedicine?.prescription_required && <label className="privacy-consent"><input required type="checkbox" name="pharmacistReviewCompleted" /><span>I am the responsible pharmacist and have reviewed prescription requirements and eligibility for sale.</span></label>}
+      {isPurchase ? <label>Supplier / company<input value={selectedMedicine?.company || initialCompany} readOnly /></label> : allowCustomerDetails ? <><div className="form-row"><label>Customer name<input name="customer" maxLength="100" autoComplete="off" placeholder="Optional" /></label><label>Phone number<input name="phone" type="tel" maxLength="32" autoComplete="off" placeholder="Optional" /></label></div><label className="privacy-consent"><input name="customerConsent" type="checkbox" disabled={!privacySettings.privacy_contact_email} /> <span>I confirm the customer was told their name/phone and medicine sale may be kept for store records and shown to the owner as a read-only reference on a future visit, for up to {privacySettings.customer_retention_months} months of inactivity, and explicitly agreed. The history does not recommend or authorize a repeat sale. Privacy contact: {privacySettings.privacy_contact_email || 'not configured'}.</span></label>{!privacySettings.privacy_contact_email && <div className="detail-note">A monitored privacy contact must be configured before saving customer details. <button type="button" className="text-button" onClick={onOpenPrivacySettings}>Open Privacy & data settings</button></div>}<div className="detail-note">Leave customer details blank if they do not agree. Do not enter diagnoses, prescriptions, dosage instructions, or clinical notes. Notice version {customerPrivacyNoticeVersion}.</div></> : <div className="detail-note">Customer contact details are restricted to the store owner. Do not enter customer-identifying information here.</div>}
       <div className="detail-note">{isPurchase ? 'On save, quantity is added to stock and this purchase is saved in Purchases.' : 'On save, quantity is deducted from stock and added to medicine sales.'}</div>
       <div className="modal-actions"><button type="button" className="secondary-button" onClick={onClose}>Cancel</button><button type="submit" className="primary-button"><Icon name="check" size={15} /> Save {isPurchase ? 'purchase' : 'sale'}</button></div>
     </form>
   </div>
 }
 
-function DetailDialog({ detail, onClose }) {
+function DetailDialog({ detail, onClose, onNavigate }) {
   const isOrder = detail.type === 'order'
+  const isNotification = detail.type === 'notification'
   const order = detail.data
   const insight = detail.data
+  const notification = detail.data
   return <div className="modal-backdrop detail-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }} onKeyDown={(event) => { if (event.key === 'Escape') onClose() }}>
     <section className="detail-dialog" role="dialog" aria-modal="true" aria-labelledby="detail-title">
-      <div className="modal-heading"><div><span className="section-eyebrow">{isOrder ? 'ONLINE ORDER · PROVIDER DATA' : insight.tag}</span><h2 id="detail-title">{isOrder ? `Order ${order.id}` : insight.title}</h2></div><button type="button" className="icon-button" onClick={onClose} aria-label="Close details"><Icon name="close" /></button></div>
-      {isOrder ? <><div className="detail-order-summary"><span className="customer-avatar avatar-mint">{order.customer.split(' ').map((part) => part[0]).join('').slice(0, 2)}</span><div><strong>{order.customer}</strong><span>{order.time} · {order.items}</span></div><span className="status-pill status-pending">{order.status}</span></div><div className="detail-info-grid"><div><span>ORDER TOTAL</span><strong>{order.amount}</strong></div><div><span>ORDER SOURCE</span><strong>{order.source || 'Connected provider'}</strong></div></div><p className="detail-note">Order details were received from a configured provider connection.</p></> : <><div className={`detail-feature-icon icon-${insight.tone}`}><Icon name={insight.icon} size={21} /></div><p className="detail-description">{insight.description}</p><div className="detail-recommendation"><strong>Consider</strong><p>{insight.recommendation}</p></div><p className="detail-note">Operational observation based on saved inventory. This is not medical advice.</p></>}
-      <div className="modal-actions"><button type="button" className="secondary-button" onClick={onClose}>Close</button>{!isOrder && <button type="button" className="primary-button" onClick={onClose}>Got it <Icon name="check" size={15} /></button>}</div>
+      <div className="modal-heading"><div><span className="section-eyebrow">{isOrder ? 'ONLINE ORDER · PROVIDER DATA' : isNotification ? 'STORE NOTIFICATION' : insight.tag}</span><h2 id="detail-title">{isOrder ? `Order ${order.id}` : isNotification ? notification.title : insight.title}</h2></div><button type="button" className="icon-button" onClick={onClose} aria-label="Close details"><Icon name="close" /></button></div>
+      {isOrder ? <><div className="detail-order-summary"><span className="customer-avatar avatar-mint">{order.customer.split(' ').map((part) => part[0]).join('').slice(0, 2)}</span><div><strong>{order.customer}</strong><span>{order.time} · {order.items}</span></div><span className="status-pill status-pending">{order.status}</span></div><div className="detail-info-grid"><div><span>ORDER TOTAL</span><strong>{order.amount}</strong></div><div><span>ORDER SOURCE</span><strong>{order.source || 'Connected provider'}</strong></div></div><p className="detail-note">Order details were received from a configured provider connection.</p></> : isNotification ? <><div className={`detail-feature-icon icon-${notification.tone || 'mint'}`}><Icon name={notificationIcon(notification.kind)} size={21} /></div><p className="detail-description">{notification.detail}</p><div className="detail-notification-meta"><span>Received</span><strong>{notification.time || (notification.createdAt ? new Date(notification.createdAt).toLocaleString('en-IN') : 'Recent')}</strong></div>{notification.page && <p className="detail-note">Related section: {notification.page}</p>}</> : <><div className={`detail-feature-icon icon-${insight.tone}`}><Icon name={insight.icon} size={21} /></div><p className="detail-description">{insight.description}</p><div className="detail-recommendation"><strong>Consider</strong><p>{insight.recommendation}</p></div><p className="detail-note">Operational observation based on saved inventory. This is not medical advice.</p></>}
+      <div className="modal-actions"><button type="button" className="secondary-button" onClick={onClose}>Close</button>{isNotification && notification.page ? <button type="button" className="primary-button" onClick={() => { onClose(); onNavigate(notification.page) }}>Open related section <Icon name="arrow" size={15} /></button> : !isOrder && !isNotification && <button type="button" className="primary-button" onClick={onClose}>Got it <Icon name="check" size={15} /></button>}</div>
     </section>
   </div>
 }

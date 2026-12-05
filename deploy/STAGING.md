@@ -21,15 +21,38 @@ Before scaling the API:
 - Test two-owner API isolation, consent gating, inventory concurrency,
   privacy export/erasure, audit logging, and the suspended retention job with
   disposable records.
+- Apply the latest staff-permissions migration before starting the API. Verify
+  that an owner can grant/revoke inventory and sales-entry sections, that staff
+  cannot call a section's API after its grant is removed, and that customer,
+  financial-history, privacy, and team endpoints remain owner-only.
 - Test the `/shop` customer registration, verification, activation, and sign-in
   flow. Confirm anonymous users can see only explicitly listed inventory from
   enabled stores, while an order requires a verified customer, privacy
   acknowledgement, an available listing, and owner-only order access.
-- Test that location permission is requested only after the customer selects
-  “Use my location,” nearby results are distance-sorted and limited to 25 km,
-  customer coordinates are not written to database records, and manual
-  city/PIN search still works without location permission or shop coordinates.
-  Verify owners can save both shop coordinates or clear both, and that
+- Confirm local development authentication is unavailable in staging:
+  `APP_ENV` must not be `development`, and `DEV_AUTH_BYPASS` must be unset or
+  false. Do not configure `VITE_DEV_AUTH_BYPASS` in a deployed client.
+- For the Capacitor builds, configure the Identity Platform authorized domain
+  and API-key website restrictions for `localhost`, and include the native
+  WebView's `https://localhost` origin in backend `ALLOWED_ORIGINS`. On physical
+  Android and iOS devices, test email/password sign-in, session persistence,
+  email verification and reset via the configured public website, both account
+  roles, API failures, and location permission prompts. Confirm the app makes
+  no API request to a placeholder or non-HTTPS origin.
+- Test that customers first select current location, a Google Maps place/map
+  point, or a city/locality, and only then enter the main customer page. Confirm
+  they can search medicines and chat with a selected pharmacy from that page.
+  Verify medicine suggestions contain only public listings from the selected
+  area, typo corrections are explicit customer choices, ambiguous matches are
+  not auto-corrected, and no suggestion implies a medicine substitute.
+  Confirm customer search
+  and orders require no PIN field, map place suggestions are restricted to
+  India, and the city/locality fallback works without Maps or location
+  permission. Verify current-location permission is requested only after the
+  customer chooses that action, nearby results are distance-sorted and limited
+  to 25 km, and customer coordinates are not written to database records.
+  Verify public shop coordinates appear as map pins only for enabled
+  storefronts, owners can save both coordinates or clear both, and
   half-filled/out-of-range coordinates are rejected.
 - Confirm prescription-required requests cannot be confirmed, no order
   reserves inventory or takes payment, and the customer chat assistant uses

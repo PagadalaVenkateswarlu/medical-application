@@ -1,12 +1,14 @@
 import { identityPlatformAuth } from './identityPlatform'
+import { getDevAuthToken } from './devAuth'
 
 const apiBaseUrl = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '')
 
-export async function apiRequest(path, { method = 'GET', body, authenticated = true } = {}) {
+export async function apiRequest(path, { method = 'GET', body, authenticated = true, signal } = {}) {
   const user = identityPlatformAuth?.currentUser
-  if (authenticated && !user) throw new Error('Your session expired. Sign in again before continuing.')
+  const devToken = getDevAuthToken()
+  if (authenticated && !user && !devToken) throw new Error('Your session expired. Sign in again before continuing.')
 
-  const token = user ? await user.getIdToken() : null
+  const token = devToken || (user ? await user.getIdToken() : null)
   const response = await fetch(`${apiBaseUrl}${path}`, {
     method,
     headers: {
@@ -14,6 +16,7 @@ export async function apiRequest(path, { method = 'GET', body, authenticated = t
       ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
     },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    signal,
   })
 
   if (response.status === 204) return null

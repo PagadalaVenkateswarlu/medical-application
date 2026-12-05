@@ -23,33 +23,134 @@ from app.main import (
     PublicCatalogSearchInput,
     CustomerRequestInput,
     NearbyCatalogSearchInput,
+    MedicineLabelInformationInput,
     OrderStatusInput,
     PrivacySettingsInput,
     PublicOrderInput,
+    PublicMedicineSuggestionsInput,
+    StaffInvitationInput,
+    StaffPermissionsInput,
     SourcingOrderInput,
     StorefrontSettingsInput,
+    TransactionInput,
     _build_order_bill,
     _jsonable_order,
+    _jsonable_medicine,
+    _public_label_information,
     _reject_sensitive_workspace_fields,
     _is_medical_advice_request,
     _is_medical_advice_request,
+    _rank_public_medicine_suggestions,
     get_public_catalog,
     get_nearby_public_catalog,
     _haversine_km,
     get_store_order_screenshot,
     _store_chat_bot_reply,
     _staff_workspace_data,
+    _send_staff_invitation,
+    require_staff_permission,
     _validate_order_transition,
     app,
+    create_public_order,
     disable_api_response_caching,
+    suggest_public_medicines,
+    record_transaction,
+    invite_staff,
+    update_staff_permissions,
 )
 
 
 class ApiSecurityTests(unittest.TestCase):
+    def test_medicine_label_summaries_require_https_and_pharmacist_review(self):
+        information = {
+            "uses": "Use text from the official insert.",
+            "precautions": "Precautions from the official insert.",
+            "side_effects": "Effects from the official insert.",
+            "source_title": "Manufacturer package insert",
+            "source_url": "https://manufacturer.example/insert.pdf",
+            "reviewer_name": "Responsible pharmacist",
+            "pharmacist_review_confirmed": True,
+        }
+        validated = MedicineLabelInformationInput(**information)
+        self.assertEqual(validated.source_url, information["source_url"])
+
+        with self.assertRaises(ValidationError):
+            MedicineLabelInformationInput(**{**information, "source_url": "http://example.test/insert"})
+        with self.assertRaises(ValidationError):
+            MedicineLabelInformationInput(**{**information, "pharmacist_review_confirmed": False})
+
+    def test_public_label_information_omits_reviewer_identity_and_unreviewed_content(self):
+        information = {
+            "uses": "Use text",
+            "precautions": "Precautions",
+            "side_effects": "Effects",
+            "source_title": "Package insert",
+            "source_url": "https://manufacturer.example/insert.pdf",
+            "reviewer_name": "Private reviewer name",
+            "reviewed_at": "2026-12-05T00:00:00+00:00",
+        }
+        public = _public_label_information(information)
+        self.assertEqual(public["source_url"], information["source_url"])
+        self.assertNotIn("reviewer_name", public)
+        self.assertIsNone(_public_label_information({**information, "reviewed_at": None}))
+        self.assertIsNone(
+            _public_label_information(
+                {**information, "source_url": "http://manufacturer.example/insert.pdf"}
+            )
+        )
+
     def test_requires_bearer_token(self):
         with self.assertRaises(HTTPException) as raised:
             get_current_user(None)
         self.assertEqual(raised.exception.status_code, 401)
+
+    def test_local_development_sessions_require_both_explicit_gates_and_preserve_roles(self):
+        owner_credentials = HTTPAuthorizationCredentials(
+            scheme="Bearer", credentials="local-dev-owner-session"
+        )
+        staff_credentials = HTTPAuthorizationCredentials(
+            scheme="Bearer", credentials="local-dev-staff-session"
+        )
+        customer_credentials = HTTPAuthorizationCredentials(
+            scheme="Bearer", credentials="local-dev-customer-session"
+        )
+        with patch.dict(
+            os.environ, {"APP_ENV": "development", "DEV_AUTH_BYPASS": "true"}
+        ):
+            owner = get_current_user(owner_credentials)
+            staff = get_current_user(staff_credentials)
+            customer = get_current_user(customer_credentials)
+
+        self.assertEqual(owner.role, "owner")
+        self.assertEqual(owner.uid, "local-dev-store-owner")
+        self.assertIs(require_owner(owner), owner)
+        self.assertEqual(staff.role, "staff")
+        self.assertEqual(staff.uid, owner.uid)
+        self.assertEqual(staff.actor_uid, "local-dev-sales-staff")
+        self.assertEqual(customer.role, "customer")
+        self.assertEqual(customer.uid, "local-dev-customer")
+        self.assertIs(require_customer(customer), customer)
+        with self.assertRaises(HTTPException) as raised:
+            require_owner(customer)
+        self.assertEqual(raised.exception.status_code, 403)
+
+    @patch("app.auth.verify_id_token", side_effect=ValueError("Invalid local token"))
+    def test_local_development_sessions_are_rejected_without_both_gates(self, verify):
+        credentials = [
+            HTTPAuthorizationCredentials(scheme="Bearer", credentials="local-dev-owner-session"),
+            HTTPAuthorizationCredentials(scheme="Bearer", credentials="local-dev-staff-session"),
+        ]
+        for environment in (
+            {"APP_ENV": "production", "DEV_AUTH_BYPASS": "true"},
+            {"APP_ENV": "development", "DEV_AUTH_BYPASS": "false"},
+        ):
+            for credential in credentials:
+                with self.subTest(environment=environment, token=credential.credentials):
+                    with patch.dict(os.environ, environment):
+                        with self.assertRaises(HTTPException) as raised:
+                            get_current_user(credential)
+                    self.assertEqual(raised.exception.status_code, 401)
+        self.assertEqual(verify.call_count, 4)
 
     @patch("app.auth.verify_id_token", side_effect=RuntimeError("ADC is unavailable"))
     def test_logs_identity_verification_failure_without_changing_response(self, verify):
@@ -169,24 +270,248 @@ class ApiSecurityTests(unittest.TestCase):
             [{"name": "Example product", "company": "Manufacturer", "status": "To review"}]
         )
 
-    def test_staff_workspace_excludes_customer_data_and_owner_collections(self):
+    def test_staff_workspace_excludes_transaction_history_and_owner_collections(self):
         data = {
             "medicines": [{"name": "Sample medicine"}],
             "sales": [{
                 "reference": "SALE-1",
+                "amount": 125,
                 "customer": "Customer",
                 "phone": "1234567890",
                 "customerConsent": True,
             }],
-            "purchases": [{"reference": "PURCHASE-1"}],
+            "purchases": [{"reference": "PURCHASE-1", "amount": 250}],
             "notes": [{"private": "owner-only"}],
         }
 
-        staff_data = _staff_workspace_data(data)
+        staff_data = _staff_workspace_data(data, ("inventory", "sales"))
 
         self.assertEqual(set(staff_data), {"medicines", "sales", "purchases"})
-        self.assertEqual(staff_data["sales"], [{"reference": "SALE-1"}])
+        self.assertEqual(staff_data["sales"], [])
+        self.assertEqual(staff_data["purchases"], [])
         self.assertIn("notes", data)
+
+    def test_staff_sales_permission_only_exposes_sellable_current_medicines(self):
+        data = {
+            "medicines": [
+                {"id": 1, "stock": 5, "prescription_required": False},
+                {"id": 2, "stock": 0, "prescription_required": False},
+                {"id": 3, "stock": 5, "prescription_required": True},
+            ],
+            "sales": [{"amount": 10}],
+            "purchases": [{"amount": 20}],
+        }
+
+        staff_data = _staff_workspace_data(data, ("sales",))
+
+        self.assertEqual([item["id"] for item in staff_data["medicines"]], [1])
+        self.assertEqual(staff_data["sales"], [])
+        self.assertEqual(staff_data["purchases"], [])
+
+    def test_staff_permission_dependency_uses_store_grant(self):
+        user = AuthenticatedUser(
+            uid="store-1",
+            email="staff@example.test",
+            name=None,
+            actor_uid="staff-1",
+            role="staff",
+        )
+        db = Mock()
+        db.scalar.return_value = SimpleNamespace(permissions=["inventory"])
+
+        authorized_user = require_staff_permission("inventory")(user, db)
+
+        self.assertEqual(authorized_user.staff_permissions, ("inventory",))
+        with self.assertRaises(HTTPException) as raised:
+            require_staff_permission("sales")(user, db)
+        self.assertEqual(raised.exception.status_code, 403)
+
+    def test_owner_can_update_permissions_only_for_owned_invitation(self):
+        invitation = SimpleNamespace(
+            id=9,
+            owner_id="store-1",
+            permissions=["inventory", "sales"],
+            accepted_at=datetime.now(timezone.utc),
+            accepted_by="staff-1",
+            expires_at=datetime.now(timezone.utc),
+            revoked_at=None,
+        )
+        duplicate_invitation = SimpleNamespace(permissions=["inventory", "sales"])
+        owner = AuthenticatedUser(uid="store-1", email="owner@example.test", name=None)
+        db = Mock()
+        db.scalar.return_value = invitation
+        db.scalars.return_value.all.return_value = [invitation, duplicate_invitation]
+
+        with patch("app.main._audit") as audit:
+            result = update_staff_permissions(
+                9,
+                StaffPermissionsInput(permissions=["inventory"]),
+                owner,
+                db,
+            )
+
+        self.assertEqual(result["permissions"], ["inventory"])
+        self.assertEqual(invitation.permissions, ["inventory"])
+        self.assertEqual(duplicate_invitation.permissions, ["inventory"])
+        audit.assert_called_once()
+        db.commit.assert_called_once()
+
+        db.scalar.return_value = None
+        with self.assertRaises(HTTPException) as raised:
+            update_staff_permissions(
+                9,
+                StaffPermissionsInput(permissions=["sales"]),
+                owner,
+                db,
+            )
+        self.assertEqual(raised.exception.status_code, 404)
+
+    def test_owner_cannot_invite_an_already_active_staff_email(self):
+        owner = AuthenticatedUser(uid="store-1", email="owner@example.test", name=None)
+        db = Mock()
+        db.scalar.return_value = 41
+
+        with patch("app.main._ensure_store"), patch("app.main._send_staff_invitation") as send_invite:
+            with self.assertRaises(HTTPException) as raised:
+                invite_staff(StaffInvitationInput(email="staff@example.test"), owner, db)
+
+        self.assertEqual(raised.exception.status_code, 409)
+        send_invite.assert_not_called()
+
+    def test_staff_invitation_timeout_is_reported_as_gateway_failure(self):
+        environment = {
+            "SENDGRID_API_KEY": "test-key",
+            "INVITE_FROM_EMAIL": "invites@example.test",
+            "PUBLIC_APP_URL": "http://localhost:5173",
+        }
+        with patch.dict(os.environ, environment), patch(
+            "app.main.urllib.request.urlopen",
+            side_effect=TimeoutError,
+        ):
+            with self.assertRaises(HTTPException) as raised:
+                _send_staff_invitation("staff@example.test", "test-token")
+
+        self.assertEqual(raised.exception.status_code, 502)
+        self.assertIn("temporarily unavailable", raised.exception.detail)
+
+    def test_staff_permissions_input_rejects_unknown_and_duplicate_values(self):
+        self.assertEqual(StaffPermissionsInput(permissions=["sales", "inventory"]).permissions, ["inventory", "sales"])
+        with self.assertRaises(ValidationError):
+            StaffPermissionsInput(permissions=["owner"])
+        with self.assertRaises(ValidationError):
+            StaffPermissionsInput(permissions=["sales", "sales"])
+        self.assertEqual(StaffInvitationInput(email="staff@example.test").permissions, ["inventory", "sales"])
+
+    def test_sales_staff_cannot_record_purchases(self):
+        user = AuthenticatedUser(
+            uid="store-1",
+            email="staff@example.test",
+            name=None,
+            role="staff",
+            staff_permissions=("sales",),
+        )
+        db = Mock()
+
+        with patch("app.main._ensure_store") as ensure_store:
+            with self.assertRaises(HTTPException) as raised:
+                record_transaction(
+                    TransactionInput(
+                        type="purchase",
+                        medicineId=1,
+                        quantity=1,
+                        unitPrice=Decimal("10.00"),
+                    ),
+                    user,
+                    db,
+                )
+
+        self.assertEqual(raised.exception.status_code, 403)
+        ensure_store.assert_not_called()
+
+    def test_staff_without_sales_permission_cannot_record_sales(self):
+        user = AuthenticatedUser(
+            uid="store-1",
+            email="staff@example.test",
+            name=None,
+            role="staff",
+            staff_permissions=("inventory",),
+        )
+        with self.assertRaises(HTTPException) as raised:
+            record_transaction(
+                TransactionInput(
+                    type="sale",
+                    medicineId=1,
+                    quantity=1,
+                    unitPrice=Decimal("10.00"),
+                ),
+                user,
+                Mock(),
+            )
+        self.assertEqual(raised.exception.status_code, 403)
+
+    def test_staff_medicine_payload_omits_historical_sales_count(self):
+        medicine = SimpleNamespace(
+            id=1,
+            name="Sample medicine",
+            generic="",
+            brand="",
+            company="",
+            category="Other",
+            stock=3,
+            price=Decimal("10.00"),
+            sales=12,
+            expiry=None,
+            icon="pill",
+            tone="mint",
+            public_listed=False,
+            prescription_required=False,
+        )
+
+        payload = _jsonable_medicine(medicine, include_sales=False)
+
+        self.assertNotIn("sales", payload)
+        self.assertEqual(payload["stock"], 3)
+
+    def test_only_owner_can_record_prescription_required_sale_after_review(self):
+        medicine = SimpleNamespace(id=1, prescription_required=True, stock=5)
+        owner = AuthenticatedUser(uid="store-1", email="owner@example.test", name=None, role="owner")
+        db = Mock()
+        db.scalar.return_value = medicine
+
+        with patch("app.main._ensure_store"):
+            with self.assertRaises(HTTPException) as raised:
+                record_transaction(
+                    TransactionInput(
+                        type="sale",
+                        medicineId=1,
+                        quantity=1,
+                        unitPrice=Decimal("10.00"),
+                        pharmacistReviewCompleted=True,
+                    ),
+                    AuthenticatedUser(
+                        uid="staff-1",
+                        email="staff@example.test",
+                        name=None,
+                        role="staff",
+                        staff_permissions=("sales",),
+                    ),
+                    db,
+                )
+
+            self.assertEqual(raised.exception.status_code, 403)
+            with self.assertRaises(HTTPException) as missing_review:
+                record_transaction(
+                    TransactionInput(
+                        type="sale",
+                        medicineId=1,
+                        quantity=1,
+                        unitPrice=Decimal("10.00"),
+                    ),
+                    owner,
+                    db,
+                )
+
+        self.assertEqual(missing_review.exception.status_code, 422)
 
     def test_sets_verified_uid_for_transaction_local_rls_context(self):
         session = Mock()
@@ -532,11 +857,110 @@ class ApiSecurityTests(unittest.TestCase):
             "name": "Local Pharmacy",
             "address": "123 Example Road",
             "region": "Hyderabad",
-            "postal_code": "500001",
             "phone": "1234567890",
             "email": "shop@example.test",
             "medicines": [],
         }])
+
+    def test_location_search_returns_store_profiles_without_loading_medicines(self):
+        store = SimpleNamespace(
+            id="store-1",
+            store_name="Local Pharmacy",
+            store_address="123 Example Road",
+            region="Hyderabad",
+            contact_phone="1234567890",
+            contact_email="shop@example.test",
+        )
+        db = Mock()
+        db.scalars.return_value.all.return_value = [store]
+
+        result = get_public_catalog(query="", region="Hyderabad", db=db)
+
+        self.assertEqual(len(result), 1)
+        self.assertEqual(result[0]["name"], "Local Pharmacy")
+        self.assertEqual(result[0]["medicines"], [])
+        db.scalars.assert_called_once()
+
+    def test_public_medicine_suggestions_are_region_scoped_and_correct_a_typo(self):
+        store = SimpleNamespace(id="store-1", store_name="Local Pharmacy")
+        medicine = SimpleNamespace(
+            id=5,
+            owner_id="store-1",
+            name="Paracetamol 500 mg",
+            generic="Paracetamol",
+            brand="",
+        )
+        db = Mock()
+        db.scalars.side_effect = [
+            Mock(all=Mock(return_value=[store])),
+            Mock(all=Mock(return_value=[medicine])),
+        ]
+
+        result = suggest_public_medicines(
+            PublicMedicineSuggestionsInput(query="paracetmol", region="Hyderabad"),
+            db,
+        )
+
+        self.assertEqual(result, {
+            "suggestions": ["Paracetamol 500 mg"],
+            "correction": "Paracetamol 500 mg",
+        })
+        self.assertIn(
+            "lower(stores.region)",
+            str(db.scalars.call_args_list[0].args[0]).lower(),
+        )
+        medicine_query = str(db.scalars.call_args_list[1].args[0]).lower()
+        self.assertIn("medicines.owner_id", medicine_query)
+        self.assertIn("medicines.public_listed is true", medicine_query)
+
+    def test_public_medicine_suggestions_do_not_autocorrect_ambiguous_or_distant_names(self):
+        medicines = [
+            SimpleNamespace(
+                name="Paracetamol 500 mg",
+                generic="Paracetamol",
+                brand="",
+            ),
+            SimpleNamespace(
+                name="Paracetamol 650 mg",
+                generic="Paracetamol",
+                brand="",
+            ),
+        ]
+
+        ambiguous = _rank_public_medicine_suggestions("paracetmol", medicines)
+        direct_match = _rank_public_medicine_suggestions(
+            "paracetmol",
+            [
+                SimpleNamespace(name="Paracetmol Care", generic="", brand=""),
+                SimpleNamespace(
+                    name="Paracetamol 500 mg",
+                    generic="Paracetamol",
+                    brand="",
+                ),
+            ],
+        )
+        unrelated = _rank_public_medicine_suggestions(
+            "amoxicillin", [SimpleNamespace(name="Metformin", generic="", brand="")]
+        )
+
+        self.assertEqual(
+            ambiguous["suggestions"],
+            ["Paracetamol 500 mg", "Paracetamol 650 mg"],
+        )
+        self.assertIsNone(ambiguous["correction"])
+        self.assertIsNone(direct_match["correction"])
+        self.assertEqual(unrelated, {"suggestions": [], "correction": None})
+
+    def test_public_medicine_suggestion_requires_selected_area_or_complete_coordinates(self):
+        with self.assertRaises(ValidationError):
+            PublicMedicineSuggestionsInput(query="para")
+        with self.assertRaises(ValidationError):
+            PublicMedicineSuggestionsInput(query="++", region="Hyderabad")
+        with self.assertRaises(ValidationError):
+            PublicMedicineSuggestionsInput(
+                query="paracetamol",
+                latitude=17.385,
+            )
 
     def test_catalog_search_filters_region_and_pin_and_includes_pharmacies_to_request_from(self):
         matching_store = SimpleNamespace(
@@ -603,10 +1027,107 @@ class ApiSecurityTests(unittest.TestCase):
             get_public_catalog(query="medicine", postal_code="bad", db=Mock())
         self.assertEqual(raised.exception.status_code, 422)
 
-    def test_catalog_search_requires_both_region_and_pin(self):
+    def test_catalog_search_rejects_pin_without_region(self):
         with self.assertRaises(HTTPException) as raised:
             get_public_catalog(query="medicine", postal_code="500001", db=Mock())
         self.assertEqual(raised.exception.status_code, 422)
+
+    def test_catalog_search_accepts_region_without_pin_and_returns_public_store_coordinates(self):
+        store = SimpleNamespace(
+            id="store-1",
+            store_name="Local Pharmacy",
+            store_address="123 Example Road",
+            region="Hyderabad",
+            postal_code="500001",
+            latitude=17.385,
+            longitude=78.4867,
+            contact_phone=None,
+            contact_email=None,
+        )
+        db = Mock()
+        db.scalars.side_effect = [
+            Mock(all=Mock(return_value=[store])),
+            Mock(all=Mock(return_value=[])),
+        ]
+
+        result = get_public_catalog(query="medicine", region="Hyderabad", db=db)
+
+        self.assertEqual(result[0]["latitude"], 17.385)
+        self.assertEqual(result[0]["longitude"], 78.4867)
+        self.assertNotIn("postal_code", result[0])
+        self.assertNotIn("stores.postal_code =", str(db.scalars.call_args_list[0].args[0]))
+
+    def test_customer_order_payloads_do_not_require_store_pin_code(self):
+        order = PublicOrderInput(
+            store_id="store-1",
+            region="Hyderabad",
+            customer_name="Customer",
+            customer_phone="1234567890",
+            delivery_address="123 Example Road",
+            privacy_notice_accepted=True,
+            items=[{"medicine_id": 1, "quantity": 1}],
+        )
+        image_data = "data:image/png;base64," + base64.b64encode(
+            b"\x89PNG\r\n\x1a\nexample"
+        ).decode()
+        sourcing = SourcingOrderInput(
+            store_id="store-1",
+            region="Hyderabad",
+            customer_name="Customer",
+            customer_phone="1234567890",
+            delivery_address="123 Example Road",
+            medicine_name="Requested medicine",
+            quantity=1,
+            screenshot_data=image_data,
+            privacy_notice_accepted=True,
+        )
+
+        self.assertIsNone(order.region_postal_code)
+        self.assertIsNone(sourcing.region_postal_code)
+
+    @patch("app.main._jsonable_order", return_value={})
+    @patch("app.main._send_order_notification", return_value="sent")
+    def test_public_order_derives_store_pin_from_selected_pharmacy(self, _notify, _serialize):
+        store = SimpleNamespace(
+            id="store-1",
+            public_storefront_enabled=True,
+            region="Hyderabad",
+            postal_code="500001",
+            store_name="Local Pharmacy",
+            notification_email=None,
+            contact_email="shop@example.test",
+        )
+        medicine = SimpleNamespace(
+            id=1,
+            owner_id="store-1",
+            name="Sample medicine",
+            stock=5,
+            price=Decimal("10.00"),
+            prescription_required=False,
+        )
+        db = Mock()
+        db.get.return_value = store
+        db.scalars.return_value.all.return_value = [medicine]
+        user = AuthenticatedUser(
+            uid="customer-1",
+            email="customer@example.test",
+            name=None,
+            role="customer",
+        )
+        body = PublicOrderInput(
+            store_id="store-1",
+            region="Hyderabad",
+            customer_name="Customer",
+            customer_phone="1234567890",
+            delivery_address="123 Example Road",
+            privacy_notice_accepted=True,
+            items=[{"medicine_id": 1, "quantity": 1}],
+        )
+
+        create_public_order(body, user, db)
+
+        created_order = db.add.call_args_list[0].args[0]
+        self.assertEqual(created_order.region_postal_code, store.postal_code)
 
     def test_storefront_coordinates_must_be_a_valid_pair(self):
         with self.assertRaises(ValidationError):
@@ -674,8 +1195,8 @@ class ApiSecurityTests(unittest.TestCase):
 
         self.assertEqual([store["id"] for store in result], ["near", "far"])
         self.assertLess(result[0]["distance_km"], result[1]["distance_km"])
-        self.assertNotIn("latitude", result[0])
-        self.assertNotIn("longitude", result[0])
+        self.assertEqual(result[0]["latitude"], store_near.latitude)
+        self.assertEqual(result[0]["longitude"], store_near.longitude)
         self.assertIn("asin", str(db.scalars.call_args_list[0].args[0]).lower())
         self.assertAlmostEqual(
             _haversine_km(17.385, 78.4867, 17.55, 78.4867),

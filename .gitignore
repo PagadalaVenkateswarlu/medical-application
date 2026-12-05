@@ -14,6 +14,12 @@ dist-ssr
 .env
 .env.*
 !.env.example
+android/.gradle/
+android/app/build/
+android/build/
+ios/App/Pods/
+ios/App/DerivedData/
+ios/App/App/public/
 __pycache__/
 *.py[cod]
 .pytest_cache/

@@ -13,6 +13,7 @@ from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from firebase_admin import auth as firebase_auth
 
+from app.permissions import DEFAULT_STAFF_PERMISSIONS
 
 logger = logging.getLogger(__name__)
 bearer = HTTPBearer(auto_error=False)
@@ -25,6 +26,7 @@ class AuthenticatedUser:
     name: str | None
     actor_uid: str | None = None
     role: str = "owner"
+    staff_permissions: tuple[str, ...] | None = None
 
 
 @lru_cache(maxsize=1)
@@ -48,6 +50,40 @@ def verify_id_token(token: str) -> dict[str, Any]:
     )
 
 
+def _local_development_user(token: str) -> AuthenticatedUser | None:
+    if (
+        os.environ.get("APP_ENV", "production").strip().casefold() != "development"
+        or os.environ.get("DEV_AUTH_BYPASS", "").strip().casefold() != "true"
+    ):
+        return None
+
+    users = {
+        "local-dev-owner-session": AuthenticatedUser(
+            uid="local-dev-store-owner",
+            email="dev-owner@local.test",
+            name="Local development store",
+            actor_uid="local-dev-store-owner",
+            role="owner",
+        ),
+        "local-dev-staff-session": AuthenticatedUser(
+            uid="local-dev-store-owner",
+            email="dev-sales-staff@local.test",
+            name="Local development sales staff",
+            actor_uid="local-dev-sales-staff",
+            role="staff",
+            staff_permissions=DEFAULT_STAFF_PERMISSIONS,
+        ),
+        "local-dev-customer-session": AuthenticatedUser(
+            uid="local-dev-customer",
+            email="dev-customer@local.test",
+            name="Local development customer",
+            actor_uid="local-dev-customer",
+            role="customer",
+        ),
+    }
+    return users.get(token)
+
+
 def _get_authenticated_user(
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
 ) -> AuthenticatedUser:
@@ -57,6 +93,10 @@ def _get_authenticated_user(
             detail="Sign in with a verified account.",
             headers={"WWW-Authenticate": "Bearer"},
         )
+    local_user = _local_development_user(credentials.credentials)
+    if local_user is not None:
+        return local_user
+
     try:
         claims = verify_id_token(credentials.credentials)
     except (ValueError, firebase_admin.auth.InvalidIdTokenError, firebase_admin.auth.ExpiredIdTokenError) as error:

@@ -1,0 +1,10 @@
+{
+  "appId": "com.venkateswaramedicalstore.app",
+  "appName": "Venkateswara Medical Store",
+  "webDir": "dist",
+  "server": {
+    "hostname": "localhost",
+    "androidScheme": "https",
+    "iosScheme": "https"
+  }
+}

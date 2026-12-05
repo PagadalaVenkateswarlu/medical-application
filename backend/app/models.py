@@ -115,6 +115,7 @@ class Medicine(Base):
     prescription_required: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=text("false")
     )
+    label_information: Mapped[dict | None] = mapped_column(JSONB)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
@@ -278,6 +279,12 @@ class StaffInvitation(Base):
     token_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
     created_by: Mapped[str] = mapped_column(String(128), nullable=False)
     accepted_by: Mapped[str | None] = mapped_column(String(128))
+    permissions: Mapped[list[str]] = mapped_column(
+        JSONB,
+        nullable=False,
+        default=lambda: ["inventory", "sales"],
+        server_default=text("""'["inventory","sales"]'::jsonb"""),
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
