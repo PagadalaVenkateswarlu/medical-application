@@ -6,6 +6,7 @@ import { clearDevAuthSession, devAuthEnabled, getDevAuthUser, isDevAuthUser, sta
 import { paletteOptions } from './lib/themePalettes'
 import MedicineLabelInformation from './MedicineLabelInformation'
 import PageGuideDialog from './PageGuide'
+import { StoreFeatureAvailability } from './FeatureAvailability'
 import { StorefrontAdmin, StorefrontChatInbox, StorefrontProfile } from './Storefront'
 import {
   applyActionCode,
@@ -71,7 +72,7 @@ function supplierSearchUrl(supplier, medicine) {
 const navGroups = [
   { label: 'WORKSPACE', items: [['Overview', 'grid'], ['Inventory', 'box'], ['Out of stock', 'alert'], ['Sales', 'trend'], ['Bills', 'receipt'], ['Purchases', 'cart'], ['Calendar', 'calendar']] },
   { label: 'MANAGE', items: [['Online orders', 'globe'], ['Profile', 'store'], ['Customer chat', 'chat'], ['Notifications', 'inbox'], ['Customer history', 'users'], ['Team access', 'users'], ['New medicines', 'bookmark'], ['Reports', 'chart']] },
-  { label: 'INTELLIGENCE', items: [['AI insights', 'spark'], ['Connections', 'link']] },
+  { label: 'INTELLIGENCE', items: [['AI insights', 'spark'], ['Feature status', 'spark'], ['Connections', 'link']] },
 ]
 
 const staffNavigation = new Set(['Overview', 'Inventory', 'Out of stock', 'Sales'])
@@ -251,6 +252,7 @@ const tourSteps = [
   { page: 'New medicines', icon: 'bookmark', description: 'Save medicines you may want to add, check, or discuss with suppliers later.' },
   { page: 'Reports', icon: 'chart', description: 'Compare sales, purchases, and stock summaries across reporting periods.' },
   { page: 'AI insights', icon: 'spark', description: 'Review explainable operational observations based on medicine sales and stock levels. These are not medical advice.' },
+  { page: 'Feature status', icon: 'spark', description: 'Check which pharmacy modules are enabled, what is only a scaffold, and which provider or safety reviews remain.' },
   { page: 'Connections', icon: 'link', description: 'See supplier suggestions based on medicine companies and open public supplier searches. Availability is not verified.' },
 ]
 
@@ -1520,6 +1522,7 @@ function App() {
         {active === 'Bills' && authRole === 'owner' && <Bills sales={sales} purchases={purchases} onPrintBill={printBill} onRecordSale={() => openTransaction('sale')} onRecordPurchase={() => openTransaction('purchase')} />}
         {active === 'Purchases' && authRole === 'owner' && <Transactions kind="Purchases" records={purchases} onRecord={() => openTransaction('purchase')} />}
         {active === 'Online orders' && authRole === 'owner' && <StorefrontAdmin />}
+        {active === 'Feature status' && authRole === 'owner' && <StoreFeatureAvailability />}
         {active === 'Profile' && authRole === 'owner' && <StorefrontProfile />}
         {active === 'Customer chat' && authRole === 'owner' && <StorefrontChatInbox />}
         {active === 'Calendar' && authRole === 'owner' && <CalendarPage offset={calendarOffset} setOffset={setCalendarOffset} orders={onlineOrders} sales={sales} purchases={purchases} onOpenPage={setActive} />}
@@ -1633,6 +1636,13 @@ function Overview({ medicines, sales, stockCount, lowStock, outOfStock, orderCou
         <StatCard label="Online orders" value={String(orderCount).padStart(2, '0')} change="Connected provider data" caption="no channel connected" icon="globe" tone="lavender" onClick={() => setActive('Online orders')} />
       </>}
     </div>
+    {!isStaff && <section className="panel prescription-review-dashboard-card">
+      <div><span className="panel-kicker">PHARMACIST REVIEW · AA</span><h2>Prescription review queue</h2><p>Open Online orders to review prescription requests, compare uploaded photos with extracted details, and check the queue’s feature status. This workflow is controlled by the backend <code>FEATURE_PRESCRIPTION_SCAN</code> flag, which is off by default.</p></div>
+      <div className="prescription-review-dashboard-actions">
+        <button type="button" className="secondary-button" onClick={() => setActive('Online orders')}>Open Online orders <Icon name="arrow" size={14} /></button>
+        <button type="button" className="secondary-button" onClick={() => setActive('Feature status')}>View feature status <Icon name="arrow" size={14} /></button>
+      </div>
+    </section>}
     <div className={`overview-grid ${isStaff ? 'overview-grid-staff' : ''}`}>
       {!isStaff && <section className="panel sales-panel">
         <div className="panel-heading"><div><span className="panel-kicker">A LITTLE PERSPECTIVE</span><h2>Sales at a glance</h2></div><FilterSelect label="Filter dashboard sales by date range" value={salesRange} options={rangeOptions} onChange={setSalesRange} className="sales-range-filter" /></div>

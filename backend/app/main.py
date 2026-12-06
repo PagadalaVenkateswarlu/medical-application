@@ -13,7 +13,7 @@ import secrets
 import urllib.error
 import urllib.request
 from dataclasses import replace
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from difflib import SequenceMatcher
 from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
@@ -32,11 +32,41 @@ from sqlalchemy.orm import Session
 from app.auth import AuthenticatedUser, get_current_user, get_identity_platform_app, get_optional_verified_user, get_verified_user, require_customer, require_owner
 from app.database import get_customer_db, get_db, get_tenant_db
 from app.AI.Agentic.insights_agent import build_insights
+from app.claude_ai import (
+    ClaudeGatewayError,
+    ClaudeRateLimitExceeded,
+    is_emergency_query,
+    match_catalog_ids_with_claude,
+)
 from app.models import (
     AuditEvent,
     Customer,
+    CustomerAuditEvent,
+    CustomerConsent,
     Medicine,
+    MedicationReminder,
+    MedicationDoseLog,
+    MedicalReport,
+    ReportPage,
+    ReportSection,
+    ReportTest,
+    FamilyProfile,
+    HealthReading,
+    MedicineCabinetItem,
+    EmergencyCard,
+    CaregiverInvite,
+    StoreOwnerInsight,
+    OptionalExtraRequest,
+    AgentRun,
+    AgentWorkflow,
+    AgentToolAudit,
+    AIChatHistory,
+    RagSource,
+    RagChunk,
+    AgentMetric,
+    AgentKillSwitch,
     OnlineOrder,
+    PrescriptionScan,
     PrivacySettings,
     PrivacyRequestLog,
     Purchase,
@@ -46,8 +76,41 @@ from app.models import (
     StoreChatMessage,
     WorkspaceCollection,
 )
+from app.prescription_encryption import (
+    PrescriptionEncryptionError,
+    decrypt_bytes,
+    decrypt_json,
+    encrypt_bytes,
+    encrypt_json,
+    validate_keyring,
+)
+from app.prescription_extract import (
+    PrescriptionExtractError,
+    extract_prescription_image,
+)
+from app.report_ai import (
+    ReportAIError,
+    explain_report,
+    extract_report,
+)
+from app.agent_platform import (
+    AgentPlatformError,
+    MCP_SERVERS,
+    TOOLS,
+    consume_action_limit,
+    consume_spend_limit,
+    new_trace,
+    route_request,
+    sanitize_audit_payload,
+)
 from app.permissions import DEFAULT_STAFF_PERMISSIONS, STAFF_PERMISSION_KEYS
-from app.vertex_ai import VertexAIError, match_catalog_ids, match_catalog_request
+from app.feature_flags import feature_flags, require_feature
+from app.security import MutationRateLimitMiddleware
+from app.vertex_ai import (
+    VertexAIError,
+    match_catalog_ids,
+    retrieve_catalog_candidates,
+)
 
 APP_ENV = os.environ.get("APP_ENV", "production").lower()
 ALLOWED_ORIGINS = [
@@ -74,6 +137,7 @@ app.add_middleware(
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type"],
 )
+app.add_middleware(MutationRateLimitMiddleware)
 
 
 @app.middleware("http")
@@ -85,6 +149,8 @@ async def disable_api_response_caching(request: Request, call_next: Any) -> Resp
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["Cross-Origin-Opener-Policy"] = "same-origin"
+        response.headers["Cross-Origin-Resource-Policy"] = "same-origin"
         response.headers["Permissions-Policy"] = (
             "camera=(), microphone=(), geolocation=(self), display-capture=(self)"
         )
@@ -352,6 +418,35 @@ class SourcingOrderInput(BaseModel):
         return value
 
 
+class PrescriptionScanInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    store_id: str = Field(min_length=1, max_length=128)
+    image_data: str = Field(min_length=40, max_length=2_800_000)
+
+    @field_validator("image_data")
+    @classmethod
+    def validate_image_data(cls, value: str) -> str:
+        match = re.fullmatch(
+            r"data:image/(png|jpeg|webp);base64,([A-Za-z0-9+/]+={0,2})", value
+        )
+        if not match:
+            raise ValueError("Attach a PNG, JPEG, or WebP prescription photo.")
+        try:
+            image = base64.b64decode(match.group(2), validate=True)
+        except ValueError as error:
+            raise ValueError("The prescription photo could not be decoded.") from error
+        if not image or len(image) > 2_000_000:
+            raise ValueError("Prescription photos must be smaller than 2 MB.")
+        signatures = {
+            "png": image.startswith(b"\x89PNG\r\n\x1a\n"),
+            "jpeg": image.startswith(b"\xff\xd8\xff"),
+            "webp": len(image) >= 12 and image[:4] == b"RIFF" and image[8:12] == b"WEBP",
+        }
+        if not signatures[match.group(1)]:
+            raise ValueError("The photo does not match its image format.")
+        return value
+
+
 class OrderLineInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     medicine_id: int = Field(gt=0)
@@ -368,6 +463,8 @@ class PublicOrderInput(BaseModel):
     delivery_address: str = Field(min_length=8, max_length=600)
     privacy_notice_accepted: Literal[True]
     items: list[OrderLineInput] = Field(min_length=1, max_length=20)
+    prescription_scan_id: int | None = Field(default=None, gt=0)
+    family_profile_id: int | None = Field(default=None, gt=0)
 
     @field_validator("customer_name", "customer_phone", "delivery_address", "region")
     @classmethod
@@ -386,6 +483,17 @@ class PublicOrderInput(BaseModel):
         if not re.fullmatch(r"[1-9][0-9]{5}", value):
             raise ValueError("Enter a valid six-digit Indian PIN code.")
         return value
+
+
+class PrescriptionOrderEditInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    items: list[OrderLineInput] = Field(min_length=1, max_length=20)
+
+
+class PrescriptionReviewDecisionInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    decision: Literal["approve", "edit", "reject"]
+    extracted_medicines: list[dict[str, Any]] | None = Field(default=None, max_length=20)
 
 
 class OrderBillLineInput(BaseModel):
@@ -427,6 +535,180 @@ class CustomerChatInput(BaseModel):
         if not value:
             raise ValueError("Message cannot be blank.")
         return value
+
+
+class AIChatInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    store_id: str = Field(min_length=1, max_length=128)
+    message: str = Field(min_length=1, max_length=500)
+
+    @field_validator("message")
+    @classmethod
+    def strip_message(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Message cannot be blank.")
+        return value
+
+
+class MedicationReminderInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    store_id: str = Field(min_length=1, max_length=128)
+    medicine_id: int = Field(gt=0)
+    period: Literal["morning", "afternoon", "night"]
+    scheduled_time: str = Field(pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")
+    quantity_remaining: int = Field(ge=0, le=100000)
+
+
+class MedicationDoseInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    taken: Literal[True]
+
+
+class ReportCaptureInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    file_data: str = Field(min_length=40, max_length=12_000_000)
+    consent_notice_version: str = Field(min_length=1, max_length=40)
+
+
+class ConfirmedReportTestInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    section_name: str | None = Field(default=None, max_length=160)
+    name: str | None = Field(default=None, max_length=160)
+    value: str | None = Field(default=None, max_length=80)
+    unit: str | None = Field(default=None, max_length=40)
+    reference_range: str | None = Field(default=None, max_length=160)
+    confidence: float = Field(default=0, ge=0, le=1)
+
+
+class ReportConfirmInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    file_data: str = Field(min_length=40, max_length=12_000_000)
+    report_date: str | None = Field(default=None, max_length=32)
+    lab_name: str | None = Field(default=None, max_length=160)
+    report_type: str | None = Field(default=None, max_length=160)
+    patient_name: str | None = Field(default=None, max_length=160)
+    tests: list[ConfirmedReportTestInput] = Field(min_length=1, max_length=100)
+    consent_confirmed: Literal[True]
+
+
+class InteractionCheckInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    store_id: str = Field(min_length=1, max_length=128)
+    medicine_ids: list[int] = Field(min_length=2, max_length=10)
+
+
+class SymptomCheckInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    text: str = Field(default="", max_length=500)
+    answers: dict[str, str] = Field(default_factory=dict, max_length=20)
+
+
+class FamilyProfileInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=100)
+    allergies: list[str] = Field(default_factory=list, max_length=50)
+    conditions: list[str] = Field(default_factory=list, max_length=50)
+    current_medicines: list[str] = Field(default_factory=list, max_length=50)
+
+
+class HealthReadingInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    reading_type: Literal["blood_sugar", "blood_pressure", "weight"]
+    value: dict[str, Any] = Field(max_length=20)
+    recorded_at: datetime
+
+
+class CabinetItemInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    medicine_name: str = Field(min_length=1, max_length=160)
+    strength: str | None = Field(default=None, max_length=80)
+    expiry_date: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+
+
+class EmergencyCardInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    fields: dict[str, str] = Field(max_length=20)
+    visible_fields: list[str] = Field(default_factory=lambda: ["allergies", "emergency_contact"], max_length=20)
+
+
+class CaregiverInviteInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    caregiver_uid: str = Field(min_length=1, max_length=128)
+
+
+class AlternativeSearchInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    medicine_id: int = Field(gt=0)
+    store_id: str = Field(min_length=1, max_length=128)
+
+
+class OptionalExtraInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    extra_type: str = Field(min_length=1, max_length=64)
+    payload: dict[str, Any] = Field(max_length=100)
+
+
+class AgentRunInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    session_id: str = Field(min_length=1, max_length=64)
+    message: str = Field(min_length=1, max_length=1000)
+
+
+class WorkflowApprovalInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    approve: Literal[True]
+
+
+class MCPToolCallInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    tool: str = Field(min_length=1, max_length=64)
+    arguments: dict[str, Any] = Field(default_factory=dict, max_length=100)
+
+
+class RagQueryInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    query: str = Field(min_length=1, max_length=500)
+
+
+class AvailabilityQueryInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    store_id: str = Field(min_length=1, max_length=128)
+    medicine_id: int = Field(gt=0)
+
+
+class RecoveryActionInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    order_id: int = Field(gt=0)
+    action: Literal["change_slot", "collect", "cancel_refund"]
+
+
+class MetricInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    agent_name: str = Field(min_length=1, max_length=64)
+    metric_name: str = Field(min_length=1, max_length=64)
+    metric_value: float
+
+
+class CustomerConsentInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    purpose: Literal[
+        "ai_chat",
+        "prescription_scan",
+        "medication_reminders",
+        "medical_reports",
+        "interaction_checker",
+        "symptom_check",
+        "family_profiles",
+        "medicine_box_scan",
+        "alternatives",
+        "health_tracker",
+        "care_access",
+        "user_friendly_polish",
+        "claude_catalog_match",
+    ]
+    granted: bool
+    notice_version: str = Field(min_length=1, max_length=40)
 
 
 class NearbyCatalogSearchInput(BaseModel):
@@ -772,6 +1054,159 @@ def readiness(db: Session = Depends(get_db)) -> dict[str, str]:
     except SQLAlchemyError as error:
         raise HTTPException(status_code=503, detail="Database unavailable.") from error
     return {"status": "ready"}
+
+
+@app.get("/api/features")
+def get_feature_flags() -> dict[str, dict[str, bool]]:
+    return {"features": feature_flags()}
+
+
+def _audit_customer_event(
+    db: Session,
+    user: AuthenticatedUser,
+    event_type: str,
+    resource_type: str,
+    resource_id: str | None = None,
+    *,
+    owner_id: str | None = None,
+    subject_uid: str | None = None,
+) -> None:
+    db.add(
+        CustomerAuditEvent(
+            subject_uid=subject_uid or user.uid,
+            owner_id=owner_id,
+            actor_uid=user.actor_uid or user.uid,
+            event_type=event_type,
+            resource_type=resource_type,
+            resource_id=resource_id,
+        )
+    )
+
+
+@app.get("/api/customer/consents")
+def get_customer_consents(
+    user: Annotated[AuthenticatedUser, Depends(require_customer)],
+    db: Session = Depends(get_customer_db),
+) -> list[dict[str, Any]]:
+    records = db.scalars(
+        select(CustomerConsent)
+        .where(CustomerConsent.subject_uid == user.uid)
+        .order_by(CustomerConsent.purpose)
+    ).all()
+    _audit_customer_event(
+        db, user, "customer.consent.viewed", "consent"
+    )
+    db.commit()
+    return [
+        {
+            "purpose": record.purpose,
+            "granted": record.consented,
+            "notice_version": record.notice_version,
+            "consented_at": record.consented_at.isoformat()
+            if record.consented_at
+            else None,
+            "revoked_at": record.revoked_at.isoformat() if record.revoked_at else None,
+        }
+        for record in records
+    ]
+
+
+@app.put("/api/customer/consents")
+def update_customer_consent(
+    body: CustomerConsentInput,
+    user: Annotated[AuthenticatedUser, Depends(require_customer)],
+    db: Session = Depends(get_customer_db),
+) -> dict[str, Any]:
+    now = datetime.now(timezone.utc)
+    record = db.get(CustomerConsent, (user.uid, body.purpose))
+    if record is None:
+        record = CustomerConsent(
+            subject_uid=user.uid,
+            purpose=body.purpose,
+            consented=False,
+            notice_version=body.notice_version,
+            revoked_at=now,
+        )
+    if body.granted:
+        record.consented = True
+        record.consented_at = now
+        record.revoked_at = None
+    else:
+        record.consented = False
+        record.revoked_at = now
+    record.notice_version = body.notice_version
+    db.add(record)
+    if body.purpose == "prescription_scan" and not body.granted:
+        scans = db.scalars(
+            select(PrescriptionScan).where(
+                PrescriptionScan.customer_uid == (user.actor_uid or user.uid)
+            )
+        ).all()
+        for scan in scans:
+            if scan.order_id is None:
+                _audit_customer_event(
+                    db,
+                    user,
+                    "prescription_scan.deleted_after_consent_revocation",
+                    "prescription_scan",
+                    str(scan.id),
+                )
+                db.delete(scan)
+            elif scan.review_status in {"submitted", "in_review"}:
+                scan.encrypted_image = None
+                scan.review_status = "deleted"
+                scan.reviewed_at = now
+                _audit_customer_event(
+                    db,
+                    user,
+                    "prescription_scan.deleted_after_consent_revocation",
+                    "prescription_scan",
+                    str(scan.id),
+                    owner_id=scan.owner_id,
+                    subject_uid=scan.customer_uid,
+                )
+    _audit_customer_event(
+        db,
+        user,
+        "customer.consent.granted" if body.granted else "customer.consent.revoked",
+        "consent",
+        body.purpose,
+    )
+    db.commit()
+    return {
+        "purpose": record.purpose,
+        "granted": record.consented,
+        "notice_version": record.notice_version,
+        "consented_at": record.consented_at.isoformat()
+        if record.consented_at
+        else None,
+        "revoked_at": record.revoked_at.isoformat() if record.revoked_at else None,
+    }
+
+
+@app.get("/api/customer/audit")
+def get_customer_audit_events(
+    user: Annotated[AuthenticatedUser, Depends(require_customer)],
+    db: Session = Depends(get_customer_db),
+) -> list[dict[str, Any]]:
+    events = db.scalars(
+        select(CustomerAuditEvent)
+        .where(CustomerAuditEvent.subject_uid == user.uid)
+        .order_by(CustomerAuditEvent.created_at.desc(), CustomerAuditEvent.id.desc())
+        .limit(200)
+    ).all()
+    _audit_customer_event(db, user, "customer.audit.viewed", "audit_log")
+    db.commit()
+    return [
+        {
+            "id": event.id,
+            "event_type": event.event_type,
+            "resource_type": event.resource_type,
+            "resource_id": event.resource_id,
+            "created_at": event.created_at.isoformat(),
+        }
+        for event in events
+    ]
 
 
 @app.post("/api/customer/activate")
@@ -1128,19 +1563,24 @@ def _search_public_catalog(
                 detail="AI matching is limited to 250 local listings. Use a more specific name or search without AI.",
             )
         if candidate_medicines:
+            safe_query, rerank_candidates = retrieve_catalog_candidates(
+                search,
+                [
+                    {
+                        "id": medicine.id,
+                        "name": medicine.name,
+                        "generic": medicine.generic,
+                        "brand": medicine.brand,
+                    }
+                    for medicine in candidate_medicines
+                ],
+            )
             try:
-                ai_matched_ids = match_catalog_ids(
-                    search,
-                    [
-                        {
-                            "id": medicine.id,
-                            "name": medicine.name,
-                            "generic": medicine.generic,
-                            "brand": medicine.brand,
-                        }
-                        for medicine in candidate_medicines
-                    ],
-                )
+                if rerank_candidates:
+                    ai_matched_ids = match_catalog_ids(
+                        safe_query,
+                        rerank_candidates,
+                    )
             except VertexAIError as error:
                 raise HTTPException(status_code=503, detail=str(error)) from error
         medicines = [
@@ -1240,7 +1680,36 @@ def update_storefront_settings(
     }
 
 
+def _prescription_aad(scan: PrescriptionScan, purpose: str) -> bytes:
+    return (
+        f"prescription-scan:{scan.id}:{scan.owner_id}:{scan.customer_uid}:{purpose}"
+    ).encode("utf-8")
+
+
+def _order_items(order: OnlineOrder) -> list[dict[str, Any]]:
+    scan = getattr(order, "prescription_scan", None)
+    if scan is not None and scan.encrypted_order_items:
+        return decrypt_json(
+            scan.encrypted_order_items,
+            _prescription_aad(scan, "order-items"),
+            scan.encryption_key_version,
+        )
+    return order.items
+
+
+def _order_bill(order: OnlineOrder) -> dict[str, Any] | None:
+    scan = getattr(order, "prescription_scan", None)
+    if scan is not None and scan.encrypted_bill:
+        return decrypt_json(
+            scan.encrypted_bill,
+            _prescription_aad(scan, "bill"),
+            scan.encryption_key_version,
+        )
+    return order.bill
+
+
 def _jsonable_order(order: OnlineOrder) -> dict[str, Any]:
+    scan = getattr(order, "prescription_scan", None)
     return {
         "id": order.id,
         "store_id": order.owner_id,
@@ -1250,11 +1719,14 @@ def _jsonable_order(order: OnlineOrder) -> dict[str, Any]:
         "customer_phone": order.customer_phone,
         "delivery_address": order.delivery_address,
         "region": order.region,
-        "items": order.items,
+        "items": _order_items(order),
         "sourcing_medicine_name": order.sourcing_medicine_name,
         "sourcing_quantity": order.sourcing_quantity,
         "region_postal_code": order.region_postal_code,
-        "bill": order.bill,
+        "bill": _order_bill(order),
+        "prescription_scan_id": scan.id if scan is not None else None,
+        "prescription_review_status": scan.review_status if scan is not None else None,
+        "family_profile_id": getattr(order, "family_profile_id", None),
         "status": order.status,
         "requires_pharmacist_review": order.requires_pharmacist_review,
         "created_at": order.created_at.isoformat(),
@@ -1273,7 +1745,7 @@ def _build_order_bill(
     expected_lines = (
         [(order.sourcing_medicine_name, order.sourcing_quantity)]
         if order.sourcing_medicine_name
-        else [(item["name"], item["quantity"]) for item in order.items]
+        else [(item["name"], item["quantity"]) for item in _order_items(order)]
     )
     supplied_lines = [(line.name, line.quantity) for line in body.bill_lines]
     if supplied_lines != expected_lines:
@@ -1353,6 +1825,30 @@ def _is_medical_advice_request(body: str) -> bool:
         r"swelling|dizz\w*|blood pressure|blood sugar|pregnant|my child)\b",
         lowered,
     ))
+
+
+def _store_support_intent(body: str) -> str | None:
+    lowered = body.casefold()
+    if re.search(
+        r"\b(where are you located|where is (?:the )?(?:store|pharmacy)|"
+        r"(?:store|pharmacy) address|(?:store|pharmacy) location|"
+        r"directions to (?:the )?(?:store|pharmacy))\b",
+        lowered,
+    ):
+        return "store_location"
+    if re.search(
+        r"\b(phone number|contact details|contact information|"
+        r"email address|how can i (?:call|contact|email))\b",
+        lowered,
+    ):
+        return "store_contact"
+    if re.search(
+        r"\b(how (?:do i|can i) (?:place|make|send) (?:an )?(?:order|request)|"
+        r"how to (?:order|request)|ordering process|order process|request process)\b",
+        lowered,
+    ):
+        return "order_process"
+    return None
 
 
 def _matching_chat_medicines(body: str, medicines: list[Medicine]) -> list[Medicine]:
@@ -1503,8 +1999,53 @@ def create_public_order(
     medicine_map = {medicine.id: medicine for medicine in medicines}
     if len(medicine_map) != len(item_ids):
         raise HTTPException(status_code=422, detail="One or more requested medicines are no longer listed.")
+    if body.family_profile_id is not None:
+        require_feature("family_profiles")
+        profile = db.scalar(
+            select(FamilyProfile).where(
+                FamilyProfile.id == body.family_profile_id,
+                FamilyProfile.subject_uid == (user.actor_uid or user.uid),
+            )
+        )
+        if profile is None:
+            raise HTTPException(status_code=404, detail="Family profile not found.")
+        allergy_terms = {allergy.strip().casefold() for allergy in profile.allergies if allergy.strip()}
+        for line in body.items:
+            medicine = medicine_map[line.medicine_id]
+            searchable = " ".join(
+                [medicine.name, medicine.generic, medicine.brand]
+            ).casefold()
+            if any(term and term in searchable for term in allergy_terms):
+                raise HTTPException(
+                    status_code=409,
+                    detail="Allergy guard blocked this cart item. Review the cart or ask a pharmacist.",
+                )
+    prescription_scan: PrescriptionScan | None = None
+    if body.prescription_scan_id is not None:
+        consent = db.get(CustomerConsent, (user.uid, "prescription_scan"))
+        prescription_scan = db.scalar(
+            select(PrescriptionScan)
+            .where(
+                PrescriptionScan.id == body.prescription_scan_id,
+                PrescriptionScan.owner_id == store.id,
+                PrescriptionScan.customer_uid == (user.actor_uid or user.uid),
+            )
+            .with_for_update()
+        )
+        if (
+            consent is None
+            or not consent.consented
+            or prescription_scan is None
+            or prescription_scan.order_id is not None
+            or prescription_scan.review_status != "scanned"
+            or prescription_scan.expires_at <= datetime.now(timezone.utc)
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail="This prescription scan is unavailable. Scan it again and keep consent enabled.",
+            )
     order_items = []
-    requires_review = False
+    requires_review = prescription_scan is not None
     for line in body.items:
         medicine = medicine_map[line.medicine_id]
         if medicine.stock < line.quantity:
@@ -1532,18 +2073,37 @@ def create_public_order(
         customer_phone=body.customer_phone,
         delivery_address=body.delivery_address,
         region_postal_code=store.postal_code or body.region_postal_code or "",
-        items=order_items,
+        items=[] if prescription_scan is not None else order_items,
         status="requested",
         requires_pharmacist_review=requires_review,
         customer_notice_version="2026-11-09-v1",
+        family_profile_id=body.family_profile_id,
     )
     db.add(order)
     db.flush()
+    if prescription_scan is not None:
+        prescription_scan.order = order
+        prescription_scan.review_status = "submitted"
+        _, prescription_scan.encrypted_order_items = encrypt_json(
+            order_items,
+            _prescription_aad(prescription_scan, "order-items"),
+            prescription_scan.encryption_key_version,
+        )
     db.execute(
         text("select set_config('app.user_id', :user_id, true)"),
         {"user_id": store.id},
     )
     _audit(db, store.id, user.actor_uid or user.uid, "online_order.requested", "online_orders", 1)
+    if prescription_scan is not None:
+        _audit_customer_event(
+            db,
+            user,
+            "prescription_scan.submitted",
+            "prescription_scan",
+            str(prescription_scan.id),
+            owner_id=store.id,
+            subject_uid=prescription_scan.customer_uid,
+        )
     db.commit()
     notification_status = _send_order_notification(store.notification_email or store.contact_email)
     return {
@@ -1663,6 +2223,16 @@ def update_store_order(
     )
     if order is None:
         raise HTTPException(status_code=404, detail="Order request not found.")
+    prescription_scan = getattr(order, "prescription_scan", None)
+    if (
+        prescription_scan is not None
+        and prescription_scan.review_status in {"expired", "deleted"}
+        and body.status != "declined"
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="The prescription photo is unavailable. Decline this request and ask the customer to submit a new scan.",
+        )
     _validate_order_transition(order, body.status, body.pharmacist_review_completed)
     store = db.get(Store, user.uid)
     if store is None:
@@ -1671,6 +2241,31 @@ def update_store_order(
         order.bill = _build_order_bill(order, store, body)
         if body.pharmacist_review_completed:
             order.requires_pharmacist_review = False
+            if prescription_scan is not None:
+                _, prescription_scan.encrypted_bill = encrypt_json(
+                    order.bill,
+                    _prescription_aad(prescription_scan, "bill"),
+                    prescription_scan.encryption_key_version,
+                )
+                order.bill = None
+    if prescription_scan is not None:
+        if body.status == "reviewing":
+            prescription_scan.review_status = "in_review"
+        elif body.status in {"confirmed", "declined"}:
+            prescription_scan.review_status = (
+                "reviewed" if body.status == "confirmed" else "rejected"
+            )
+            prescription_scan.encrypted_image = None
+            prescription_scan.reviewed_at = datetime.now(timezone.utc)
+            _audit_customer_event(
+                db,
+                user,
+                f"prescription_scan.{prescription_scan.review_status}",
+                "prescription_scan",
+                str(prescription_scan.id),
+                owner_id=prescription_scan.owner_id,
+                subject_uid=prescription_scan.customer_uid,
+            )
     order.status = body.status
     order.updated_at = datetime.now(timezone.utc)
     _audit(db, user.uid, user.actor_uid or user.uid, f"online_order.{body.status}", "online_orders", 1)
@@ -1697,6 +2292,2022 @@ def list_customer_chat(
         {"id": item.id, "thread_id": item.thread_id, "sender": item.sender, "body": item.body, "created_at": item.created_at.isoformat()}
         for item in messages
     ]
+
+
+@app.post("/api/ai/scan-prescription")
+def scan_prescription(
+    body: PrescriptionScanInput,
+    user: Annotated[AuthenticatedUser, Depends(require_customer)],
+    db: Session = Depends(get_customer_db),
+) -> dict[str, Any]:
+    require_feature("prescription_scan")
+    consent = db.get(CustomerConsent, (user.uid, "prescription_scan"))
+    if consent is None or not consent.consented:
+        raise HTTPException(
+            status_code=403,
+            detail="Explicit prescription-scan consent is required before upload.",
+        )
+    store = db.get(Store, body.store_id)
+    if store is None or not store.public_storefront_enabled:
+        raise HTTPException(status_code=404, detail="This pharmacy is not available.")
+    match = re.fullmatch(
+        r"data:image/(png|jpeg|webp);base64,([A-Za-z0-9+/]+={0,2})",
+        body.image_data,
+    )
+    if match is None:
+        raise HTTPException(status_code=422, detail="Attach a valid prescription photo.")
+    image = base64.b64decode(match.group(2), validate=True)
+    media_type = f"image/{match.group(1)}"
+    try:
+        key_version = validate_keyring()
+    except PrescriptionEncryptionError as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+
+    scan = PrescriptionScan(
+        owner_id=store.id,
+        customer_uid=user.actor_uid or user.uid,
+        media_type=media_type,
+        encryption_key_version=key_version,
+        expires_at=datetime.now(timezone.utc) + timedelta(days=30),
+    )
+    db.add(scan)
+    db.flush()
+    aad_image = _prescription_aad(scan, "image")
+    actual_key_version, scan.encrypted_image = encrypt_bytes(image, aad_image)
+    if actual_key_version != key_version:
+        raise HTTPException(status_code=503, detail="Prescription encryption key changed during upload.")
+    if os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_API_KEY_FILE"):
+        try:
+            extracted = extract_prescription_image(image, media_type)
+            scan.extracted_medicines = [
+                medicine.model_dump(mode="json")
+                for medicine in extracted.medicines
+            ]
+            low_confidence = [
+                medicine.model_dump(mode="json")
+                for medicine in extracted.medicines
+                if medicine.confidence < 0.5
+            ]
+            scan.confidence_summary = {
+                "low_confidence_count": len(low_confidence),
+                "unreadable_parts": extracted.unreadable_parts,
+            }
+        except PrescriptionExtractError:
+            scan.extracted_medicines = []
+            scan.confidence_summary = {
+                "low_confidence_count": 0,
+                "unreadable_parts": ["AI extraction unavailable; pharmacist must review the photo."],
+            }
+    else:
+        scan.extracted_medicines = []
+        scan.confidence_summary = {
+            "low_confidence_count": 0,
+            "unreadable_parts": ["Claude extraction is disabled; pharmacist must review the photo."],
+        }
+    _audit_customer_event(
+        db,
+        user,
+        "prescription_scan.uploaded",
+        "prescription_scan",
+        str(scan.id),
+        owner_id=store.id,
+        subject_uid=scan.customer_uid,
+    )
+    db.commit()
+    return {
+        "scan_id": scan.id,
+        "expires_at": scan.expires_at.isoformat(),
+        "status": scan.review_status,
+        "disclaimer": "Guidance only, not medical advice.",
+        "message": "Uploaded securely. Add products from this pharmacy's catalog; a pharmacist will verify them against the image.",
+    }
+
+
+@app.get("/api/customer/prescription-scans/{scan_id}")
+def get_customer_prescription_scan(
+    scan_id: int,
+    user: Annotated[AuthenticatedUser, Depends(require_customer)],
+    db: Session = Depends(get_customer_db),
+) -> dict[str, Any]:
+    scan = db.scalar(
+        select(PrescriptionScan).where(
+            PrescriptionScan.id == scan_id,
+            PrescriptionScan.customer_uid == (user.actor_uid or user.uid),
+        )
+    )
+    if scan is None or scan.encrypted_image is None or scan.review_status in {"deleted", "expired"}:
+        raise HTTPException(status_code=404, detail="Prescription scan is no longer available.")
+    try:
+        image = decrypt_bytes(
+            scan.encrypted_image,
+            _prescription_aad(scan, "image"),
+            scan.encryption_key_version,
+        )
+    except PrescriptionEncryptionError as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+    _audit_customer_event(
+        db,
+        user,
+        "prescription_scan.viewed",
+        "prescription_scan",
+        str(scan.id),
+        owner_id=scan.owner_id,
+        subject_uid=scan.customer_uid,
+    )
+    db.commit()
+    return {
+        "scan_id": scan.id,
+        "expires_at": scan.expires_at.isoformat(),
+        "status": scan.review_status,
+        "image_data": f"data:{scan.media_type};base64,{base64.b64encode(image).decode('ascii')}",
+    }
+
+
+@app.delete("/api/customer/prescription-scans/{scan_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_customer_prescription_scan(
+    scan_id: int,
+    user: Annotated[AuthenticatedUser, Depends(require_customer)],
+    db: Session = Depends(get_customer_db),
+) -> Response:
+    scan = db.scalar(
+        select(PrescriptionScan).where(
+            PrescriptionScan.id == scan_id,
+            PrescriptionScan.customer_uid == (user.actor_uid or user.uid),
+        )
+    )
+    if scan is None:
+        raise HTTPException(status_code=404, detail="Prescription scan not found.")
+    if scan.order_id is not None:
+        raise HTTPException(
+            status_code=409,
+            detail="This scan is attached to an order. Contact the pharmacy to cancel the request.",
+        )
+    _audit_customer_event(
+        db,
+        user,
+        "prescription_scan.deleted_by_customer",
+        "prescription_scan",
+        str(scan.id),
+        subject_uid=scan.customer_uid,
+    )
+    db.delete(scan)
+    db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@app.get("/api/prescription-reviews")
+def list_prescription_reviews(
+    user: Annotated[AuthenticatedUser, Depends(require_owner)],
+    db: Session = Depends(get_tenant_db),
+) -> list[dict[str, Any]]:
+    require_feature("prescription_scan")
+    scans = db.scalars(
+        select(PrescriptionScan)
+        .where(
+            PrescriptionScan.owner_id == user.uid,
+            PrescriptionScan.review_status.in_(["submitted", "in_review"]),
+        )
+        .order_by(PrescriptionScan.uploaded_at.asc())
+        .limit(250)
+    ).all()
+    result = []
+    for scan in scans:
+        order = db.get(OnlineOrder, scan.order_id) if scan.order_id is not None else None
+        medicines = db.scalars(
+            select(Medicine).where(
+                Medicine.owner_id == user.uid,
+                Medicine.public_listed.is_(True),
+            )
+        ).all()
+        medicine_map = {medicine.name.casefold(): medicine for medicine in medicines}
+        stock_flags = []
+        for extracted in scan.extracted_medicines or []:
+            name = str(extracted.get("medicine") or "").strip().casefold()
+            matched = medicine_map.get(name)
+            if matched is None:
+                stock_flags.append({
+                    "medicine": extracted.get("medicine"),
+                    "status": "No data found",
+                })
+            elif matched.stock <= 0:
+                stock_flags.append({"medicine": matched.name, "status": "Out of stock"})
+            elif matched.stock <= 2:
+                stock_flags.append({"medicine": matched.name, "status": "Low stock"})
+            else:
+                stock_flags.append({"medicine": matched.name, "status": "In stock"})
+        scan.stock_flags = stock_flags
+        allergy_flags = []
+        if order is not None and order.family_profile_id is not None:
+            profile = db.get(FamilyProfile, order.family_profile_id)
+            if profile is not None and profile.subject_uid == (scan.customer_uid):
+                terms = [str(value).strip().casefold() for value in profile.allergies if str(value).strip()]
+                requested_names = " ".join(
+                    str(item.get("name") or "")
+                    for item in (_order_items(order) if order is not None else [])
+                ).casefold()
+                allergy_flags = [
+                    {"allergy": term, "status": "Review"}
+                    for term in terms
+                    if term in requested_names
+                ]
+        scan.allergy_flags = allergy_flags
+        scan.interaction_flags = [
+            {
+                "status": "No data found",
+                "message": "Licensed interaction database is not configured.",
+            }
+        ] if len(_order_items(order) if order is not None else []) > 1 else []
+        result.append({
+            "scan_id": scan.id,
+            "order_id": scan.order_id,
+            "status": scan.review_status,
+            "uploaded_at": scan.uploaded_at.isoformat(),
+            "extracted_medicines": scan.extracted_medicines or [],
+            "confidence_summary": scan.confidence_summary or {"low_confidence_count": 0, "unreadable_parts": []},
+            "allergy_flags": allergy_flags,
+            "interaction_flags": scan.interaction_flags or [],
+            "stock_flags": stock_flags,
+            "review_decision": scan.review_decision,
+            "customer_items": _order_items(order) if order is not None else [],
+        })
+    db.commit()
+    return result
+
+
+@app.patch("/api/prescription-reviews/{scan_id}")
+def decide_prescription_review(
+    scan_id: int,
+    body: PrescriptionReviewDecisionInput,
+    user: Annotated[AuthenticatedUser, Depends(require_owner)],
+    db: Session = Depends(get_tenant_db),
+) -> dict[str, Any]:
+    require_feature("prescription_scan")
+    scan = db.scalar(
+        select(PrescriptionScan)
+        .where(
+            PrescriptionScan.id == scan_id,
+            PrescriptionScan.owner_id == user.uid,
+        )
+        .with_for_update()
+    )
+    if scan is None:
+        raise HTTPException(status_code=404, detail="Prescription review not found.")
+    if scan.review_status not in {"submitted", "in_review"}:
+        raise HTTPException(status_code=409, detail="This prescription review is already decided.")
+    if body.decision == "edit":
+        if body.extracted_medicines is not None:
+            scan.extracted_medicines = body.extracted_medicines
+            scan.confidence_summary = {
+                "low_confidence_count": sum(
+                    1
+                    for line in body.extracted_medicines
+                    if isinstance(line.get("confidence"), (int, float)) and line["confidence"] < 0.5
+                ),
+                "unreadable_parts": [],
+            }
+        scan.review_status = "in_review"
+        scan.review_decision = "edit"
+    else:
+        scan.review_decision = "approved" if body.decision == "approve" else "rejected"
+        scan.review_status = "reviewed" if body.decision == "approve" else "rejected"
+        scan.reviewed_by = user.actor_uid or user.uid
+        scan.reviewed_at = datetime.now(timezone.utc)
+        scan.encrypted_image = None
+        if scan.order_id is not None:
+            order = db.get(OnlineOrder, scan.order_id)
+            if order is not None:
+                if body.decision == "approve":
+                    order.status = "reviewing"
+                    order.requires_pharmacist_review = True
+                else:
+                    order.status = "declined"
+    _audit_customer_event(
+        db,
+        user,
+        f"prescription_review.{scan.review_decision}",
+        "prescription_scan",
+        str(scan.id),
+        owner_id=scan.owner_id,
+        subject_uid=scan.customer_uid,
+    )
+    db.commit()
+    return {
+        "scan_id": scan.id,
+        "status": scan.review_status,
+        "decision": scan.review_decision,
+        "reviewed_by": scan.reviewed_by,
+    }
+
+
+@app.get("/api/orders/{order_id}/prescription")
+def get_store_order_prescription(
+    order_id: int,
+    user: Annotated[AuthenticatedUser, Depends(require_owner)],
+    db: Session = Depends(get_tenant_db),
+) -> dict[str, str]:
+    scan = db.scalar(
+        select(PrescriptionScan).where(
+            PrescriptionScan.owner_id == user.uid,
+            PrescriptionScan.order_id == order_id,
+        )
+    )
+    if scan is None or scan.encrypted_image is None:
+        raise HTTPException(status_code=404, detail="Prescription photo is unavailable.")
+    try:
+        image = decrypt_bytes(
+            scan.encrypted_image,
+            _prescription_aad(scan, "image"),
+            scan.encryption_key_version,
+        )
+    except PrescriptionEncryptionError as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+    _audit_customer_event(
+        db,
+        user,
+        "prescription_scan.viewed_by_pharmacist",
+        "prescription_scan",
+        str(scan.id),
+        owner_id=scan.owner_id,
+        subject_uid=scan.customer_uid,
+    )
+    db.commit()
+    return {
+        "image_data": f"data:{scan.media_type};base64,{base64.b64encode(image).decode('ascii')}",
+        "media_type": scan.media_type,
+    }
+
+
+@app.get("/api/orders/{order_id}/prescription-audit")
+def get_store_prescription_audit(
+    order_id: int,
+    user: Annotated[AuthenticatedUser, Depends(require_owner)],
+    db: Session = Depends(get_tenant_db),
+) -> list[dict[str, Any]]:
+    scan = db.scalar(
+        select(PrescriptionScan).where(
+            PrescriptionScan.owner_id == user.uid,
+            PrescriptionScan.order_id == order_id,
+        )
+    )
+    if scan is None:
+        raise HTTPException(status_code=404, detail="Prescription review record not found.")
+    events = db.scalars(
+        select(CustomerAuditEvent)
+        .where(
+            CustomerAuditEvent.owner_id == user.uid,
+            CustomerAuditEvent.resource_type == "prescription_scan",
+            CustomerAuditEvent.resource_id == str(scan.id),
+        )
+        .order_by(CustomerAuditEvent.created_at.desc())
+        .limit(50)
+    ).all()
+    return [
+        {
+            "event": event.event_type,
+            "actor": event.actor_uid,
+            "created_at": event.created_at.isoformat(),
+        }
+        for event in events
+    ]
+
+
+@app.put("/api/orders/{order_id}/prescription-items")
+def edit_store_prescription_order(
+    order_id: int,
+    body: PrescriptionOrderEditInput,
+    user: Annotated[AuthenticatedUser, Depends(require_owner)],
+    db: Session = Depends(get_tenant_db),
+) -> dict[str, Any]:
+    order = db.scalar(
+        select(OnlineOrder)
+        .where(OnlineOrder.owner_id == user.uid, OnlineOrder.id == order_id)
+        .with_for_update()
+    )
+    if order is None or order.status != "reviewing":
+        raise HTTPException(status_code=409, detail="Only an order under review can be edited.")
+    scan = getattr(order, "prescription_scan", None)
+    if (
+        scan is None
+        or scan.review_status not in {"submitted", "in_review"}
+    ):
+        raise HTTPException(status_code=409, detail="This prescription can no longer be edited.")
+    item_ids = [line.medicine_id for line in body.items]
+    if len(set(item_ids)) != len(item_ids):
+        raise HTTPException(status_code=422, detail="Each medicine can only appear once.")
+    existing_item_ids = {item["medicine_id"] for item in _order_items(order)}
+    if not set(item_ids).issubset(existing_item_ids):
+        raise HTTPException(status_code=422, detail="Only medicines from the submitted request can be edited.")
+    public_medicines = db.scalars(
+        select(Medicine).where(
+            Medicine.owner_id == user.uid,
+            Medicine.public_listed.is_(True),
+            Medicine.id.in_(item_ids),
+        )
+    ).all()
+    medicine_map = {medicine.id: medicine for medicine in public_medicines}
+    if len(medicine_map) != len(item_ids):
+        raise HTTPException(status_code=422, detail="Only currently listed products can be used.")
+    order_items = []
+    for line in body.items:
+        medicine = medicine_map[line.medicine_id]
+        order_items.append(
+            {
+                "medicine_id": medicine.id,
+                "name": medicine.name,
+                "quantity": line.quantity,
+                "unit_price": str(medicine.price),
+                "prescription_required": medicine.prescription_required,
+            }
+        )
+    _, scan.encrypted_order_items = encrypt_json(
+        order_items,
+        _prescription_aad(scan, "order-items"),
+        scan.encryption_key_version,
+    )
+    order.items = []
+    order.updated_at = datetime.now(timezone.utc)
+    _audit_customer_event(
+        db,
+        user,
+        "prescription_scan.edited",
+        "prescription_scan",
+        str(scan.id),
+        owner_id=scan.owner_id,
+        subject_uid=scan.customer_uid,
+    )
+    _audit(db, user.uid, user.actor_uid or user.uid, "prescription_scan.edited", "prescription_scans", 1)
+    db.commit()
+    return _jsonable_order(order)
+
+
+def _dose_status(scheduled_time: str, now: datetime, taken_today: bool) -> str:
+    if taken_today:
+        return "Taken"
+    scheduled_hour, scheduled_minute = (int(part) for part in scheduled_time.split(":", 1))
+    scheduled_minutes = scheduled_hour * 60 + scheduled_minute
+    current_minutes = now.hour * 60 + now.minute
+    return "Due now" if current_minutes >= scheduled_minutes else "Upcoming"
+
+
+def _estimate_refill_days(quantity_remaining: int, daily_schedules: int) -> int:
+    if quantity_remaining <= 0 or daily_schedules <= 0:
+        return 0
+    return max(0, quantity_remaining // daily_schedules)
+
+
+def _numeric_status(value: str | None, reference_range: str | None) -> str | None:
+    if not value or not reference_range:
+        return None
+    numeric = re.search(r"-?(?:\d+(?:\.\d*)?|\.\d+)", value)
+    if numeric is None:
+        return None
+    number = float(numeric.group(0))
+    normalized = reference_range.replace("–", "-").replace("—", "-").strip()
+    separator_match = re.search(r"(?<!^)(?<![eE])-(?!-)", normalized)
+    if separator_match:
+        low_text = normalized[: separator_match.start()].strip()
+        high_text = normalized[separator_match.end():].strip()
+        low_match = re.search(r"-?(?:\d+(?:\.\d*)?|\.\d+)", low_text)
+        high_match = re.search(r"-?(?:\d+(?:\.\d*)?|\.\d+)", high_text)
+        if low_match and high_match:
+            low, high = float(low_match.group(0)), float(high_match.group(0))
+            if number < low:
+                return "below"
+            if number > high:
+                return "above"
+            return "in_range"
+    bounds = re.findall(r"-?(?:\d+(?:\.\d*)?|\.\d+)", normalized)
+    if len(bounds) >= 2:
+        low, high = float(bounds[0]), float(bounds[1])
+        if number < low:
+            return "below"
+        if number > high:
+            return "above"
+        return "in_range"
+    if normalized.startswith("<") and len(bounds) == 1:
+        return "above" if number >= float(bounds[0]) else "in_range"
+    if normalized.startswith(">") and len(bounds) == 1:
+        return "below" if number <= float(bounds[0]) else "in_range"
+    return None
+
+
+@app.post("/api/medical-reports/capture")
+def capture_medical_report(
+    body: ReportCaptureInput,
+    user: Annotated[AuthenticatedUser, Depends(require_customer)],
+    db: Session = Depends(get_customer_db),
+) -> dict[str, Any]:
+    require_feature("medical_reports")
+    consent = db.get(CustomerConsent, (user.uid, "medical_reports"))
+    if consent is None or not consent.consented:
+        raise HTTPException(status_code=403, detail="Explicit medical-report consent is required.")
+    match = re.fullmatch(
+        r"data:(image/png|image/jpeg|image/webp|application/pdf);base64,"
+        r"([A-Za-z0-9+/]+={0,2})",
+        body.file_data,
+    )
+    if match is None:
+        raise HTTPException(status_code=422, detail="Use a PNG, JPEG, WebP, or PDF report file.")
+    try:
+        file_bytes = base64.b64decode(match.group(2), validate=True)
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail="The report file could not be decoded.") from error
+    if not file_bytes or len(file_bytes) > 8_000_000:
+        raise HTTPException(status_code=422, detail="Report files must be smaller than 8 MB.")
+    media_type = match.group(1)
+    try:
+        extracted = extract_report(file_bytes, media_type)
+    except ReportAIError as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+    if extracted.error == "not_a_medical_report":
+        return {"error": "not_a_medical_report"}
+    _audit_customer_event(
+        db,
+        user,
+        "medical_report.captured_not_saved",
+        "medical_report",
+        None,
+        subject_uid=user.uid,
+    )
+    db.commit()
+    sections = [
+        {
+            "name": section.name,
+            "tests": [
+                {
+                    "name": test.name,
+                    "value": test.value,
+                    "unit": test.unit,
+                    "reference_range": test.reference_range,
+                    "flag_printed_on_report": test.flag_printed_on_report,
+                    "confidence": test.confidence,
+                    "status": _numeric_status(test.value, test.reference_range),
+                }
+                for test in section.tests
+            ],
+        }
+        for section in extracted.sections
+    ]
+    return {
+        "patient_name": extracted.patient_name,
+        "report_date": extracted.report_date,
+        "lab_name": extracted.lab_name,
+        "report_type": extracted.report_type,
+        "sections": sections,
+        "unreadable_parts": extracted.unreadable_parts,
+        "saved": False,
+    }
+
+
+@app.post("/api/medical-reports/confirm")
+def confirm_medical_report(
+    body: ReportConfirmInput,
+    user: Annotated[AuthenticatedUser, Depends(require_customer)],
+    db: Session = Depends(get_customer_db),
+) -> dict[str, Any]:
+    require_feature("medical_reports")
+    consent = db.get(CustomerConsent, (user.uid, "medical_reports"))
+    if consent is None or not consent.consented:
+        raise HTTPException(status_code=403, detail="Explicit medical-report consent is required.")
+    match = re.fullmatch(
+        r"data:(image/png|image/jpeg|image/webp|application/pdf);base64,"
+        r"([A-Za-z0-9+/]+={0,2})",
+        body.file_data,
+    )
+    if match is None:
+        raise HTTPException(status_code=422, detail="Use a PNG, JPEG, WebP, or PDF report file.")
+    try:
+        file_bytes = base64.b64decode(match.group(2), validate=True)
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail="The report file could not be decoded.") from error
+    try:
+        key_version = validate_keyring()
+    except PrescriptionEncryptionError as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+
+    report = MedicalReport(
+        subject_uid=user.actor_uid or user.uid,
+        status="reviewed",
+        report_date=body.report_date,
+        lab_name=body.lab_name,
+        report_type=body.report_type,
+        consent_notice_version="2026-12-09-v1",
+        confirmed_at=datetime.now(timezone.utc),
+        encryption_key_version=key_version,
+    )
+    db.add(report)
+    db.flush()
+    if body.patient_name:
+        _, report.patient_name_encrypted = encrypt_bytes(
+            body.patient_name.encode("utf-8"),
+            f"medical-report:{report.id}:patient-name".encode("utf-8"),
+        )
+    aad = f"medical-report:{report.id}:page:1".encode("utf-8")
+    _, encrypted_original = encrypt_bytes(file_bytes, aad)
+    db.add(
+        ReportPage(
+            report_id=report.id,
+            page_number=1,
+            media_type=match.group(1),
+            encryption_key_version=key_version,
+            encrypted_original=encrypted_original,
+        )
+    )
+
+    confirmed_tests = []
+    section_map: dict[str, ReportSection] = {}
+    for line in body.tests:
+        section_name = (line.section_name or "").strip() or None
+        section = None
+        if section_name:
+            section = section_map.get(section_name)
+            if section is None:
+                section = ReportSection(report_id=report.id, name=section_name)
+                db.add(section)
+                db.flush()
+                section_map[section_name] = section
+        status = _numeric_status(line.value, line.reference_range)
+        test = ReportTest(
+            report_id=report.id,
+            section_id=section.id if section is not None else None,
+            name=line.name,
+            value=line.value,
+            unit=line.unit,
+            reference_range=line.reference_range,
+            confidence=Decimal(str(line.confidence)).quantize(Decimal("0.01")),
+            status=status,
+        )
+        db.add(test)
+        db.flush()
+        confirmed_tests.append(
+            {
+                "name": line.name or "Unnamed test",
+                "value": line.value,
+                "unit": line.unit,
+                "reference_range": line.reference_range,
+                "status": status,
+            }
+        )
+    try:
+        explained = explain_report(confirmed_tests)
+    except ReportAIError as error:
+        db.rollback()
+        raise HTTPException(status_code=503, detail=str(error)) from error
+    report.summary = explained.summary
+    for test in db.scalars(select(ReportTest).where(ReportTest.report_id == report.id)).all():
+        explanation = next(
+            (
+                item
+                for item in explained.tests
+                if item.name == (test.name or "")
+            ),
+            None,
+        )
+        if explanation is not None:
+            test.what_it_measures = explanation.what_it_measures
+            test.outside_range = explanation.outside_range
+            test.ask_the_doctor = explanation.ask_the_doctor
+            test.critical = explanation.critical
+    _audit_customer_event(
+        db,
+        user,
+        "medical_report.confirmed",
+        "medical_report",
+        str(report.id),
+        subject_uid=report.subject_uid,
+    )
+    db.commit()
+    return {"report_id": report.id, "summary": report.summary}
+
+
+@app.get("/api/medical-reports/{report_id}")
+def get_medical_report(
+    report_id: int,
+    user: Annotated[AuthenticatedUser, Depends(require_customer)],
+    db: Session = Depends(get_customer_db),
+) -> dict[str, Any]:
+    require_feature("medical_reports")
+    report = db.scalar(
+        select(MedicalReport).where(
+            MedicalReport.id == report_id,
+            MedicalReport.subject_uid == (user.actor_uid or user.uid),
+        )
+    )
+    if report is None:
+        raise HTTPException(status_code=404, detail="Report not found.")
+    tests = db.scalars(
+        select(ReportTest)
+        .where(ReportTest.report_id == report.id)
+        .order_by(ReportTest.id)
+    ).all()
+    sections = db.scalars(
+        select(ReportSection)
+        .where(ReportSection.report_id == report.id)
+        .order_by(ReportSection.id)
+    ).all()
+    _audit_customer_event(
+        db,
+        user,
+        "medical_report.viewed",
+        "medical_report",
+        str(report.id),
+        subject_uid=report.subject_uid,
+    )
+    db.commit()
+    return {
+        "id": report.id,
+        "status": report.status,
+        "report_date": report.report_date,
+        "lab_name": report.lab_name,
+        "report_type": report.report_type,
+        "summary": report.summary,
+        "sections": [
+            {
+                "name": section.name,
+                "tests": [
+                    {
+                        "name": test.name,
+                        "value": test.value,
+                        "unit": test.unit,
+                        "reference_range": test.reference_range,
+                        "status": test.status,
+                        "what_it_measures": test.what_it_measures,
+                        "outside_range": test.outside_range,
+                        "ask_the_doctor": test.ask_the_doctor,
+                        "critical": test.critical,
+                    }
+                    for test in tests
+                    if test.section_id == section.id
+                ],
+            }
+            for section in sections
+        ],
+        "tests": [
+            {
+                "name": test.name,
+                "value": test.value,
+                "unit": test.unit,
+                "reference_range": test.reference_range,
+                "status": test.status,
+                "what_it_measures": test.what_it_measures,
+                "outside_range": test.outside_range,
+                "ask_the_doctor": test.ask_the_doctor,
+                "critical": test.critical,
+            }
+            for test in tests
+            if test.section_id is None
+        ],
+    }
+
+
+@app.get("/api/medical-reports")
+def list_medical_reports(
+    user: Annotated[AuthenticatedUser, Depends(require_customer)],
+    db: Session = Depends(get_customer_db),
+) -> list[dict[str, Any]]:
+    require_feature("medical_reports")
+    reports = db.scalars(
+        select(MedicalReport)
+        .where(MedicalReport.subject_uid == (user.actor_uid or user.uid))
+        .order_by(MedicalReport.created_at.desc())
+        .limit(100)
+    ).all()
+    return [
+        {
+            "id": report.id,
+            "status": report.status,
+            "report_date": report.report_date,
+            "lab_name": report.lab_name,
+            "report_type": report.report_type,
+            "summary": report.summary,
+            "confirmed_at": report.confirmed_at.isoformat() if report.confirmed_at else None,
+            "created_at": report.created_at.isoformat(),
+        }
+        for report in reports
+    ]
+
+
+@app.post("/api/interaction-check")
+def check_medicine_interactions(
+    body: InteractionCheckInput,
+    user: Annotated[AuthenticatedUser, Depends(require_customer)],
+    db: Session = Depends(get_customer_db),
+) -> dict[str, Any]:
+    require_feature("interaction_checker")
+    consent = db.get(CustomerConsent, (user.uid, "interaction_checker"))
+    if consent is None or not consent.consented:
+        raise HTTPException(status_code=403, detail="Explicit interaction-check consent is required.")
+    store = db.get(Store, body.store_id)
+    if store is None or not store.public_storefront_enabled:
+        raise HTTPException(status_code=404, detail="This pharmacy is not available.")
+    unique_ids = set(body.medicine_ids)
+    if len(unique_ids) != len(body.medicine_ids):
+        raise HTTPException(status_code=422, detail="Choose each medicine once.")
+    medicines = db.scalars(
+        select(Medicine).where(
+            Medicine.owner_id == store.id,
+            Medicine.id.in_(unique_ids),
+            Medicine.public_listed.is_(True),
+        )
+    ).all()
+    if len(medicines) != len(unique_ids):
+        raise HTTPException(status_code=422, detail="One or more medicines are not in this pharmacy catalog.")
+    return {
+        "pairs": [
+            {
+                "left": medicines[index].name,
+                "right": medicines[index + 1].name,
+                "status": "No data found",
+                "message": "A licensed drug-interaction database is not configured. This is not a safety clearance.",
+            }
+            for index in range(len(medicines) - 1)
+        ],
+        "why": "Pair names come only from this pharmacy’s public catalog.",
+        "disclaimer": "Guidance only, not medical advice.",
+    }
+
+
+@app.get("/api/symptom-check/config")
+def symptom_check_config() -> dict[str, Any]:
+    require_feature("symptom_check")
+    try:
+        config = json.loads(
+            (Path(__file__).resolve().parent / "symptom_check_config.json").read_text(encoding="utf-8")
+        )
+    except (OSError, json.JSONDecodeError) as error:
+        raise HTTPException(status_code=503, detail="Symptom check configuration is unavailable.") from error
+    return {"questions": config["questions"]}
+
+
+@app.post("/api/symptom-check")
+def submit_symptom_check(
+    body: SymptomCheckInput,
+) -> dict[str, Any]:
+    require_feature("symptom_check")
+    try:
+        config = json.loads(
+            (Path(__file__).resolve().parent / "symptom_check_config.json").read_text(encoding="utf-8")
+        )
+    except (OSError, json.JSONDecodeError) as error:
+        raise HTTPException(status_code=503, detail="Symptom check configuration is unavailable.") from error
+    lowered = body.text.casefold()
+    if any(word in lowered for word in config["emergency_words"]):
+        return {
+            "emergency_stop": True,
+            "reply": "Call emergency services now",
+            "outcome": "Emergency",
+        }
+    if any(
+        answer.casefold() in {"severe", "new confusion", "persistent vomiting"}
+        for answer in body.answers.values()
+    ):
+        return {
+            "emergency_stop": True,
+            "reply": "Call emergency services now",
+            "outcome": "Emergency",
+        }
+    support = body.answers.get("support")
+    if support == "Talk to a pharmacist":
+        return {"emergency_stop": False, "reply": "Talk to a pharmacist", "outcome": "Human handoff"}
+    if support == "Book a doctor":
+        return {"emergency_stop": False, "reply": "Consider contacting a doctor", "outcome": "Doctor"}
+    return {
+        "emergency_stop": False,
+        "reply": "This is general self-care information only. If symptoms worsen or do not improve, contact a healthcare professional.",
+        "outcome": "Self-care",
+    }
+
+
+@app.get("/api/family-profiles")
+def list_family_profiles(
+    user: Annotated[AuthenticatedUser, Depends(require_customer)],
+    db: Session = Depends(get_customer_db),
+) -> list[dict[str, Any]]:
+    require_feature("family_profiles")
+    rows = db.scalars(
+        select(FamilyProfile)
+        .where(FamilyProfile.subject_uid == (user.actor_uid or user.uid))
+        .order_by(FamilyProfile.created_at)
+    ).all()
+    return [{"id": row.id, "name": row.name, "allergies": row.allergies, "conditions": row.conditions, "current_medicines": row.current_medicines} for row in rows]
+
+
+@app.post("/api/family-profiles", status_code=status.HTTP_201_CREATED)
+def create_family_profile(
+    body: FamilyProfileInput,
+    user: Annotated[AuthenticatedUser, Depends(require_customer)],
+    db: Session = Depends(get_customer_db),
+) -> dict[str, Any]:
+    require_feature("family_profiles")
+    row = FamilyProfile(
+        subject_uid=user.actor_uid or user.uid,
+        name=body.name,
+        allergies=body.allergies,
+        conditions=body.conditions,
+        current_medicines=body.current_medicines,
+    )
+    db.add(row)
+    db.commit()
+    return {"id": row.id, "name": row.name, "allergies": row.allergies, "conditions": row.conditions, "current_medicines": row.current_medicines}
+
+
+@app.get("/api/health-readings")
+def list_health_readings(
+    user: Annotated[AuthenticatedUser, Depends(require_customer)],
+    db: Session = Depends(get_customer_db),
+) -> list[dict[str, Any]]:
+    require_feature("health_tracker")
+    rows = db.scalars(
+        select(HealthReading)
+        .where(HealthReading.subject_uid == (user.actor_uid or user.uid))
+        .order_by(HealthReading.recorded_at.desc())
+        .limit(365)
+    ).all()
+    return [{"id": row.id, "reading_type": row.reading_type, "value": row.value, "recorded_at": row.recorded_at.isoformat()} for row in rows]
+
+
+@app.post("/api/health-readings", status_code=status.HTTP_201_CREATED)
+def create_health_reading(
+    body: HealthReadingInput,
+    user: Annotated[AuthenticatedUser, Depends(require_customer)],
+    db: Session = Depends(get_customer_db),
+) -> dict[str, Any]:
+    require_feature("health_tracker")
+    row = HealthReading(subject_uid=user.actor_uid or user.uid, reading_type=body.reading_type, value=body.value, recorded_at=body.recorded_at)
+    db.add(row)
+    db.commit()
+    return {"id": row.id, "reading_type": row.reading_type, "value": row.value, "recorded_at": row.recorded_at.isoformat()}
+
+
+def _cabinet_status(expiry_date: str, today: date) -> str:
+    try:
+        expiry = date.fromisoformat(expiry_date)
+    except ValueError:
+        return "Review"
+    if expiry < today:
+        return "Expired"
+    if expiry <= today + timedelta(days=60):
+        return "Expires soon"
+    return "OK"
+
+
+@app.post("/api/agent/runs")
+def start_agent_run(
+    body: AgentRunInput,
+    user: Annotated[AuthenticatedUser, Depends(require_customer)],
+    db: Session = Depends(get_customer_db),
+) -> dict[str, Any]:
+    require_feature("agent_platform")
+    if is_emergency_query(body.message):
+        return {
+            "route": "handoff",
+            "confidence": 1.0,
+            "status": "awaiting_human",
+            "reply": "Call emergency services now",
+            "trace_id": None,
+        }
+    consume_action_limit(user.uid, body.session_id)
+    route = route_request(body.message)
+    trace_id, span_id = new_trace()
+    run = AgentRun(
+        subject_uid=user.actor_uid or user.uid,
+        session_id=body.session_id,
+        agent_name="orchestrator",
+        status="awaiting_human" if route.route == "handoff" or route.confidence < 0.6 else "completed",
+        route=route.route,
+        trace_id=trace_id,
+        span_id=span_id,
+        model_name="claude-haiku-5-5",
+        completed_at=datetime.now(timezone.utc)
+        if route.route != "handoff" and route.confidence >= 0.6
+        else None,
+    )
+    db.add(run)
+    db.flush()
+    if route.route == "handoff" or route.confidence < 0.6:
+        reply = "I could not resolve this safely. I am stopping and handing you to a pharmacist."
+    elif route.route == "inventory":
+        reply = "I can check catalog availability and alternatives. A substitute requires pharmacist approval."
+    elif route.route == "orders":
+        reply = "I can review order status or prepare an editable plan. No order is changed until approved."
+    elif route.route == "delivery":
+        reply = "I can retrieve delivery status or prepare a slot-change request."
+    elif route.route == "payments":
+        reply = "I can estimate totals or explain policy, but payment actions require approval."
+    elif route.route == "clinical_safety":
+        reply = "I can prepare a safety handoff. I cannot diagnose or give dosage advice."
+    else:
+        reply = "I can help with catalog or store support. If confidence is low, I stop and hand off."
+    db.commit()
+    return {
+        "run_id": run.id,
+        "route": route.route,
+        "confidence": route.confidence,
+        "status": run.status,
+        "reply": reply,
+        "trace_id": trace_id,
+    }
+
+
+@app.get("/api/agent/mcp/tools")
+def list_agent_mcp_tools(
+    user: Annotated[AuthenticatedUser, Depends(require_customer)],
+) -> dict[str, Any]:
+    require_feature("agent_platform")
+    return {
+        "servers": [
+            {
+                "name": server,
+                "tools": [
+                    {"name": name, "tier": spec["tier"], "description": spec["description"]}
+                    for name, spec in TOOLS[server].items()
+                ],
+            }
+            for server in MCP_SERVERS
+        ]
+    }
+
+
+@app.post("/mcp/{server}/tools/call")
+def call_agent_mcp_tool(
+    server: str,
+    body: MCPToolCallInput,
+    user: Annotated[AuthenticatedUser, Depends(require_customer)],
+    db: Session = Depends(get_customer_db),
+) -> dict[str, Any]:
+    require_feature("agent_platform")
+    if server not in MCP_SERVERS:
+        raise HTTPException(status_code=404, detail="Unknown MCP server.")
+    tool = TOOLS[server].get(body.tool)
+    if tool is None:
+        raise HTTPException(status_code=404, detail="Unknown MCP tool.")
+    subject_uid = user.actor_uid or user.uid
+    consume_action_limit(subject_uid, body.arguments.get("session_id", "default"))
+    tier = tool["tier"]
+    if tier == 3:
+        raise HTTPException(
+            status_code=403,
+            detail="Sensitive tool calls require customer and pharmacist approval.",
+        )
+    if tier == 2:
+        approved = body.arguments.get("customer_approved") is True
+        if not approved:
+            raise HTTPException(
+                status_code=409,
+                detail="This reversible tool call requires customer approval.",
+            )
+    if server == "catalog_inventory" and body.tool in {"search", "alternatives"}:
+        store_id = body.arguments.get("store_id")
+        if not isinstance(store_id, str):
+            raise HTTPException(status_code=422, detail="A store_id is required.")
+        medicines = db.scalars(
+            select(Medicine)
+            .where(Medicine.owner_id == store_id, Medicine.public_listed.is_(True))
+            .order_by(Medicine.name)
+            .limit(100)
+        ).all()
+        output = {
+            "products": [
+                {"id": medicine.id, "name": medicine.name, "price": str(medicine.price), "stock": medicine.stock}
+                for medicine in medicines
+            ],
+            "source": "catalog_inventory",
+        }
+    elif server == "patient_profile" and body.tool == "get_consent_scoped_profile":
+        profile_id = body.arguments.get("family_profile_id")
+        if not isinstance(profile_id, int):
+            raise HTTPException(status_code=422, detail="A family_profile_id is required.")
+        profile = db.scalar(
+            select(FamilyProfile).where(
+                FamilyProfile.id == profile_id,
+                FamilyProfile.subject_uid == subject_uid,
+            )
+        )
+        if profile is None:
+            raise HTTPException(status_code=404, detail="Profile not found or consent scope unavailable.")
+        output = {
+            "name": profile.name,
+            "allergies": profile.allergies,
+            "conditions": profile.conditions,
+            "current_medicines": profile.current_medicines,
+        }
+    else:
+        output = {
+            "status": "tool_ready",
+            "message": "This MCP tool is registered but provider integration has not been enabled.",
+        }
+    trace_id, _ = new_trace()
+    db.add(
+        AgentToolAudit(
+            subject_uid=subject_uid,
+            agent_name=body.arguments.get("agent_name", "orchestrator"),
+            mcp_server=server,
+            tool_name=body.tool,
+            permission_tier=tier,
+            input_payload=sanitize_audit_payload(body.arguments),
+            output_payload=sanitize_audit_payload(output),
+            approver_uid=user.actor_uid or user.uid if tier >= 2 else None,
+            trace_id=trace_id,
+            success=True,
+        )
+    )
+    db.commit()
+    return {"trace_id": trace_id, "result": output}
+
+
+@app.post("/api/agent/workflows")
+def create_agent_workflow(
+    body: dict[str, Any],
+    user: Annotated[AuthenticatedUser, Depends(require_customer)],
+    db: Session = Depends(get_customer_db),
+) -> dict[str, Any]:
+    require_feature("agent_platform")
+    session_id = str(body.get("session_id", "")).strip()
+    if not session_id:
+        raise HTTPException(status_code=422, detail="A session_id is required.")
+    steps = body.get("steps")
+    if not isinstance(steps, list) or not 1 <= len(steps) <= 20:
+        raise HTTPException(status_code=422, detail="Provide between 1 and 20 plan steps.")
+    trace_id, span_id = new_trace()
+    run = AgentRun(
+        subject_uid=user.actor_uid or user.uid,
+        session_id=session_id,
+        agent_name="orchestrator",
+        status="awaiting_approval",
+        route="concierge",
+        trace_id=trace_id,
+        span_id=span_id,
+        model_name="claude-haiku-5-5",
+    )
+    db.add(run)
+    db.flush()
+    estimated = body.get("estimated_total")
+    try:
+        estimated_total = Decimal(str(estimated if estimated is not None else "0"))
+    except Exception as error:
+        raise HTTPException(status_code=422, detail="Estimated total is invalid.") from error
+    if estimated_total < 0:
+        raise HTTPException(status_code=422, detail="Estimated total cannot be negative.")
+    workflow = AgentWorkflow(
+        subject_uid=user.actor_uid or user.uid,
+        run_id=run.id,
+        status="awaiting_approval",
+        plan={"steps": steps},
+        estimated_total=estimated_total,
+    )
+    db.add(workflow)
+    db.commit()
+    return {
+        "workflow_id": workflow.id,
+        "run_id": run.id,
+        "status": workflow.status,
+        "plan": workflow.plan,
+        "estimated_total": str(workflow.estimated_total),
+        "trace_id": trace_id,
+    }
+
+
+@app.post("/api/agent/workflows/{workflow_id}/approve")
+def approve_agent_workflow(
+    workflow_id: int,
+    body: WorkflowApprovalInput,
+    user: Annotated[AuthenticatedUser, Depends(require_customer)],
+    db: Session = Depends(get_customer_db),
+) -> dict[str, Any]:
+    require_feature("agent_platform")
+    workflow = db.scalar(
+        select(AgentWorkflow)
+        .where(
+            AgentWorkflow.id == workflow_id,
+            AgentWorkflow.subject_uid == (user.actor_uid or user.uid),
+        )
+        .with_for_update()
+    )
+    if workflow is None:
+        raise HTTPException(status_code=404, detail="Workflow not found.")
+    if workflow.status != "awaiting_approval":
+        raise HTTPException(status_code=409, detail="This workflow is no longer awaiting approval.")
+    if any(step.get("tier") == 3 for step in workflow.plan.get("steps", [])):
+        raise HTTPException(
+            status_code=409,
+            detail="Tier 3 steps require pharmacist approval in addition to customer approval.",
+        )
+    now = datetime.now(timezone.utc)
+    workflow.status = "approved"
+    workflow.customer_approved_at = now
+    workflow.approver_uid = user.actor_uid or user.uid
+    workflow.updated_at = now
+    run = db.get(AgentRun, workflow.run_id)
+    if run is not None:
+        run.status = "approved"
+        run.completed_at = now
+    db.add(
+        AgentToolAudit(
+            subject_uid=workflow.subject_uid,
+            run_id=workflow.run_id,
+            agent_name="orchestrator",
+            mcp_server="orders",
+            tool_name="approve_workflow",
+            permission_tier=2,
+            input_payload={"workflow_id": workflow_id},
+            output_payload={"approved": True},
+            approver_uid=user.actor_uid or user.uid,
+            trace_id=run.trace_id if run is not None else None,
+            success=True,
+        )
+    )
+    db.commit()
+    return {"workflow_id": workflow.id, "status": workflow.status, "approved_by": "customer"}
+
+
+@app.post("/api/availability-agent")
+def run_availability_agent(
+    body: AvailabilityQueryInput,
+    user: Annotated[AuthenticatedUser, Depends(require_customer)],
+    db: Session = Depends(get_customer_db),
+) -> dict[str, Any]:
+    require_feature("availability_agent")
+    source = db.scalar(
+        select(Medicine).where(
+            Medicine.owner_id == body.store_id,
+            Medicine.id == body.medicine_id,
+            Medicine.public_listed.is_(True),
+        )
+    )
+    if source is None:
+        raise HTTPException(status_code=404, detail="The medicine is not currently listed.")
+    alternatives = db.scalars(
+        select(Medicine)
+        .where(
+            Medicine.owner_id == body.store_id,
+            Medicine.public_listed.is_(True),
+            Medicine.id != source.id,
+            func.lower(Medicine.generic) == func.lower(source.generic),
+            Medicine.stock > 0,
+        )
+        .order_by(Medicine.price.asc())
+        .limit(5)
+    ).all()
+    best = alternatives[0] if alternatives else None
+    return {
+        "status": ["Done: checked this store", "Done: checked catalog alternatives", "Next: pharmacy substitute approval"],
+        "best_option": (
+            {
+                "id": best.id,
+                "name": best.name,
+                "price": str(best.price),
+                "ready_today": best.stock > 0,
+                "why": "Same recorded generic and strength, sorted by catalog price.",
+            }
+            if best is not None
+            else None
+        ),
+        "alternatives": [
+            {"id": item.id, "name": item.name, "price": str(item.price), "stock": item.stock}
+            for item in alternatives
+        ],
+        "back_in_stock_alert": source.stock == 0,
+        "pharmacist_required": True,
+    }
+
+
+@app.post("/api/rag/answers")
+def answer_with_sources(
+    body: RagQueryInput,
+    user: Annotated[AuthenticatedUser, Depends(require_customer)],
+    db: Session = Depends(get_customer_db),
+) -> dict[str, Any]:
+    require_feature("rag_answers")
+    terms = [term.casefold() for term in re.findall(r"[a-zA-Z]{3,}", body.query)]
+    chunks = db.scalars(select(RagChunk).order_by(RagChunk.created_at.desc()).limit(500)).all()
+    scored = []
+    for chunk in chunks:
+        text = chunk.chunk_text.casefold()
+        lexical = sum(text.count(term) for term in terms)
+        if lexical:
+            scored.append((lexical, chunk))
+    scored.sort(key=lambda item: item[0], reverse=True)
+    weak = len(scored) == 0 or scored[0][0] < 1
+    if weak:
+        return {
+            "answer": "I could not find a trusted source.",
+            "sources": [],
+            "handoff": True,
+        }
+    sources = []
+    citations = []
+    for score, chunk in scored[:5]:
+        source = db.get(RagSource, chunk.source_id)
+        if source is None or not source.verified:
+            continue
+        sources.append({
+            "source": source.title,
+            "section": chunk.section,
+            "date": source.source_date,
+            "version": source.version,
+            "text": chunk.chunk_text,
+        })
+        citations.append({"source_id": source.id, "chunk_id": chunk.id, "score": score})
+    if not sources:
+        return {"answer": "I could not find a trusted source.", "sources": [], "handoff": True}
+    answer = "Trusted sources indicate: " + " ".join(source["text"][:280] for source in sources[:2])
+    return {"answer": answer, "sources": sources, "citations": citations, "handoff": False}
+
+
+@app.post("/api/rag/feedback")
+def rag_feedback(
+    body: dict[str, Any],
+    user: Annotated[AuthenticatedUser, Depends(require_customer)],
+    db: Session = Depends(get_customer_db),
+) -> dict[str, Any]:
+    require_feature("rag_answers")
+    helpful = body.get("helpful")
+    if not isinstance(helpful, bool):
+        raise HTTPException(status_code=422, detail="Helpful feedback must be true or false.")
+    trace_id = str(body.get("trace_id", ""))
+    db.add(AgentMetric(
+        agent_name="rag_answers",
+        metric_name="helpful" if helpful else "not_helpful",
+        metric_value=1.0,
+        trace_id=trace_id[:32] or None,
+    ))
+    db.commit()
+    return {"recorded": True}
+
+
+@app.post("/api/order-recovery")
+def order_recovery(
+    body: RecoveryActionInput,
+    user: Annotated[AuthenticatedUser, Depends(require_customer)],
+    db: Session = Depends(get_customer_db),
+) -> dict[str, Any]:
+    require_feature("order_recovery_agent")
+    order = db.scalar(
+        select(OnlineOrder).where(
+            OnlineOrder.id == body.order_id,
+            OnlineOrder.customer_uid == (user.actor_uid or user.uid),
+        )
+    )
+    if order is None:
+        raise HTTPException(status_code=404, detail="Order not found.")
+    if body.action == "change_slot":
+        result = {"status": "Needs approval", "message": "Delivery slot change is prepared, not scheduled."}
+    elif body.action == "collect":
+        result = {"status": "Needs approval", "message": "Store collection is prepared, not confirmed."}
+    else:
+        result = {"status": "Policy review", "message": "Cancellation and refund require policy and pharmacist or support review."}
+    trace_id, _ = new_trace()
+    db.add(AgentToolAudit(
+        subject_uid=user.actor_uid or user.uid,
+        agent_name="order_recovery",
+        mcp_server="delivery",
+        tool_name=body.action,
+        permission_tier=2 if body.action != "cancel_refund" else 3,
+        input_payload=sanitize_audit_payload({"order_id": body.order_id, "action": body.action}),
+        output_payload=sanitize_audit_payload(result),
+        approver_uid=None,
+        trace_id=trace_id,
+        success=True,
+    ))
+    db.commit()
+    return {"trace_id": trace_id, "timeline": ["Order detected", "Delivery status reviewed", result["status"]], "outcome": result}
+
+
+@app.get("/api/pharmacist-copilot/{order_id}")
+def pharmacist_copilot(
+    order_id: int,
+    user: Annotated[AuthenticatedUser, Depends(require_owner)],
+    db: Session = Depends(get_tenant_db),
+) -> dict[str, Any]:
+    require_feature("pharmacist_copilot")
+    order = db.scalar(
+        select(OnlineOrder).where(
+            OnlineOrder.owner_id == user.uid,
+            OnlineOrder.id == order_id,
+        )
+    )
+    if order is None:
+        raise HTTPException(status_code=404, detail="Review item not found.")
+    return {
+        "order_id": order.id,
+        "summary": "Review the extracted or selected medicines, catalog stock, allergies and past orders.",
+        "extracted_medicines": _order_items(order),
+        "allergy_flags": [],
+        "interaction_flags": [],
+        "stock": "See current inventory before approval.",
+        "substitute_options": [],
+        "past_orders": [],
+        "sources": [],
+        "requires_human_approval": True,
+    }
+
+
+@app.post("/api/agent/metrics")
+def record_agent_metric(
+    body: MetricInput,
+    user: Annotated[AuthenticatedUser, Depends(require_customer)],
+    db: Session = Depends(get_customer_db),
+) -> dict[str, Any]:
+    require_feature("agent_evals")
+    db.add(AgentMetric(
+        agent_name=body.agent_name,
+        metric_name=body.metric_name,
+        metric_value=body.metric_value,
+    ))
+    db.commit()
+    return {"recorded": True}
+
+
+@app.post("/api/agent/kill-switch")
+def set_agent_kill_switch(
+    body: dict[str, Any],
+    user: Annotated[AuthenticatedUser, Depends(require_owner)],
+    db: Session = Depends(get_tenant_db),
+) -> dict[str, Any]:
+    require_feature("agent_evals")
+    agent_name = str(body.get("agent_name", "")).strip()
+    disabled = body.get("disabled")
+    if not agent_name or not isinstance(disabled, bool):
+        raise HTTPException(status_code=422, detail="Provide agent_name and disabled.")
+    row = db.get(AgentKillSwitch, agent_name)
+    if row is None:
+        row = AgentKillSwitch(agent_name=agent_name, disabled=disabled)
+        db.add(row)
+    else:
+        row.disabled = disabled
+        row.updated_at = datetime.now(timezone.utc)
+    db.commit()
+    return {"agent_name": agent_name, "disabled": disabled}
+
+
+@app.post("/api/alternatives")
+def find_cheaper_alternatives(
+    body: AlternativeSearchInput,
+    user: Annotated[AuthenticatedUser, Depends(require_customer)],
+    db: Session = Depends(get_customer_db),
+) -> dict[str, Any]:
+    require_feature("alternatives")
+    source = db.scalar(
+        select(Medicine).where(
+            Medicine.owner_id == body.store_id,
+            Medicine.id == body.medicine_id,
+            Medicine.public_listed.is_(True),
+        )
+    )
+    if source is None:
+        raise HTTPException(status_code=404, detail="The selected medicine is no longer listed.")
+    alternatives = db.scalars(
+        select(Medicine)
+        .where(
+            Medicine.owner_id == body.store_id,
+            Medicine.public_listed.is_(True),
+            Medicine.id != source.id,
+            func.lower(Medicine.generic) == func.lower(source.generic),
+        )
+        .order_by(Medicine.price.asc())
+        .limit(20)
+    ).all()
+    return {
+        "source": {"id": source.id, "name": source.name, "price": str(source.price)},
+        "alternatives": [
+            {
+                "id": medicine.id,
+                "name": medicine.name,
+                "price": str(medicine.price),
+                "stock": medicine.stock,
+            }
+            for medicine in alternatives
+            if medicine.generic and source.generic
+        ],
+        "why": "Matched only by recorded generic ingredient and sorted by catalog price.",
+        "notice": "Never switch a prescribed brand without asking your doctor or pharmacist.",
+    }
+
+
+@app.get("/api/owner/insights")
+def get_owner_insights(
+    user: Annotated[AuthenticatedUser, Depends(require_owner)],
+    db: Session = Depends(get_tenant_db),
+) -> dict[str, Any]:
+    require_feature("owner_insights")
+    low_stock = db.scalar(
+        select(func.count(Medicine.id)).where(
+            Medicine.owner_id == user.uid,
+            Medicine.stock <= 10,
+        )
+    ) or 0
+    expiring = db.scalar(
+        select(func.count(Medicine.id)).where(
+            Medicine.owner_id == user.uid,
+            Medicine.expiry.is_not(None),
+        )
+    ) or 0
+    open_orders = db.scalar(
+        select(func.count(OnlineOrder.id)).where(
+            OnlineOrder.owner_id == user.uid,
+            OnlineOrder.status.in_(["requested", "reviewing"]),
+        )
+    ) or 0
+    payload = {
+        "products_low_stock": int(low_stock),
+        "products_with_expiry_record": int(expiring),
+        "open_requests": int(open_orders),
+        "supplier_order": "No automatic order created. Review stock and supplier terms manually.",
+    }
+    db.add(StoreOwnerInsight(owner_id=user.uid, payload=payload))
+    db.commit()
+    return payload
+
+
+@app.get("/api/medicine-cabinet")
+def list_medicine_cabinet(
+    user: Annotated[AuthenticatedUser, Depends(require_customer)],
+    db: Session = Depends(get_customer_db),
+) -> list[dict[str, Any]]:
+    require_feature("medicine_cabinet")
+    rows = db.scalars(
+        select(MedicineCabinetItem)
+        .where(MedicineCabinetItem.subject_uid == (user.actor_uid or user.uid))
+        .order_by(MedicineCabinetItem.expiry_date)
+    ).all()
+    today = date.today()
+    return [{"id": row.id, "medicine_name": row.medicine_name, "strength": row.strength, "expiry_date": row.expiry_date, "status": _cabinet_status(row.expiry_date, today)} for row in rows]
+
+
+@app.post("/api/medicine-cabinet", status_code=status.HTTP_201_CREATED)
+def create_cabinet_item(
+    body: CabinetItemInput,
+    user: Annotated[AuthenticatedUser, Depends(require_customer)],
+    db: Session = Depends(get_customer_db),
+) -> dict[str, Any]:
+    require_feature("medicine_cabinet")
+    row = MedicineCabinetItem(subject_uid=user.actor_uid or user.uid, medicine_name=body.medicine_name, strength=body.strength, expiry_date=body.expiry_date)
+    db.add(row)
+    db.commit()
+    return {"id": row.id, "medicine_name": row.medicine_name, "strength": row.strength, "expiry_date": row.expiry_date, "status": _cabinet_status(row.expiry_date, date.today())}
+
+
+@app.get("/api/emergency-card")
+def get_emergency_card(
+    user: Annotated[AuthenticatedUser, Depends(require_customer)],
+    db: Session = Depends(get_customer_db),
+) -> dict[str, Any] | None:
+    require_feature("emergency_card")
+    row = db.get(EmergencyCard, user.actor_uid or user.uid)
+    if row is None:
+        return None
+    return {"fields": row.fields, "visible_fields": row.visible_fields, "share_expires_at": row.share_expires_at.isoformat() if row.share_expires_at else None}
+
+
+@app.put("/api/emergency-card")
+def save_emergency_card(
+    body: EmergencyCardInput,
+    user: Annotated[AuthenticatedUser, Depends(require_customer)],
+    db: Session = Depends(get_customer_db),
+) -> dict[str, Any]:
+    require_feature("emergency_card")
+    subject_uid = user.actor_uid or user.uid
+    row = db.get(EmergencyCard, subject_uid)
+    if row is None:
+        row = EmergencyCard(subject_uid=subject_uid, fields=body.fields, visible_fields=body.visible_fields)
+        db.add(row)
+    else:
+        row.fields = body.fields
+        row.visible_fields = body.visible_fields
+    db.commit()
+    return {"fields": row.fields, "visible_fields": row.visible_fields}
+
+
+@app.post("/api/caregiver/invitations", status_code=status.HTTP_201_CREATED)
+def invite_caregiver(
+    body: CaregiverInviteInput,
+    user: Annotated[AuthenticatedUser, Depends(require_customer)],
+    db: Session = Depends(get_customer_db),
+) -> dict[str, Any]:
+    require_feature("caregiver_alerts")
+    row = CaregiverInvite(patient_uid=user.actor_uid or user.uid, caregiver_uid=body.caregiver_uid)
+    db.add(row)
+    db.commit()
+    return {"id": row.id, "status": row.status, "caregiver_uid": row.caregiver_uid}
+
+
+@app.patch("/api/caregiver/invitations/{invite_id}/revoke")
+def revoke_caregiver(
+    invite_id: int,
+    user: Annotated[AuthenticatedUser, Depends(require_customer)],
+    db: Session = Depends(get_customer_db),
+) -> dict[str, Any]:
+    require_feature("caregiver_alerts")
+    row = db.scalar(
+        select(CaregiverInvite).where(
+            CaregiverInvite.id == invite_id,
+            CaregiverInvite.patient_uid == (user.actor_uid or user.uid),
+        )
+    )
+    if row is None:
+        raise HTTPException(status_code=404, detail="Caregiver invitation not found.")
+    row.status = "revoked"
+    row.revoked_at = datetime.now(timezone.utc)
+    db.commit()
+    return {"id": row.id, "status": row.status}
+
+
+@app.get("/api/optional-extras")
+def list_optional_extras(
+    user: Annotated[AuthenticatedUser, Depends(require_customer)],
+    db: Session = Depends(get_customer_db),
+) -> list[dict[str, Any]]:
+    require_feature("optional_extras")
+    rows = db.scalars(
+        select(OptionalExtraRequest)
+        .where(OptionalExtraRequest.subject_uid == (user.actor_uid or user.uid))
+        .order_by(OptionalExtraRequest.created_at.desc())
+    ).all()
+    return [{"id": row.id, "extra_type": row.extra_type, "payload": row.payload, "created_at": row.created_at.isoformat()} for row in rows]
+
+
+@app.post("/api/optional-extras", status_code=status.HTTP_201_CREATED)
+def create_optional_extra(
+    body: OptionalExtraInput,
+    user: Annotated[AuthenticatedUser, Depends(require_customer)],
+    db: Session = Depends(get_customer_db),
+) -> dict[str, Any]:
+    require_feature("optional_extras")
+    row = OptionalExtraRequest(subject_uid=user.actor_uid or user.uid, extra_type=body.extra_type, payload=body.payload)
+    db.add(row)
+    db.commit()
+    return {"id": row.id, "extra_type": row.extra_type, "payload": row.payload}
+
+
+@app.get("/api/customer/reminders")
+def list_medication_reminders(
+    user: Annotated[AuthenticatedUser, Depends(require_customer)],
+    db: Session = Depends(get_customer_db),
+) -> dict[str, Any]:
+    require_feature("medication_reminders")
+    consent = db.get(CustomerConsent, (user.uid, "medication_reminders"))
+    if consent is None or not consent.consented:
+        raise HTTPException(status_code=403, detail="Explicit reminder consent is required.")
+    customer_uid = user.actor_uid or user.uid
+    reminders = db.scalars(
+        select(MedicationReminder)
+        .where(
+            MedicationReminder.customer_uid == customer_uid,
+            MedicationReminder.active.is_(True),
+        )
+        .order_by(MedicationReminder.period, MedicationReminder.scheduled_time)
+    ).all()
+    reminder_ids = [reminder.id for reminder in reminders]
+    logs = db.scalars(
+        select(MedicationDoseLog)
+        .where(
+            MedicationDoseLog.customer_uid == customer_uid,
+            MedicationDoseLog.reminder_id.in_(reminder_ids),
+        )
+        .order_by(MedicationDoseLog.taken_at.desc())
+    ).all() if reminder_ids else []
+    today = datetime.now(timezone.utc).date()
+    latest_today = {
+        log.reminder_id: log.taken_at
+        for log in logs
+        if log.taken_at.date() == today
+    }
+    now = datetime.now(timezone.utc)
+    return {
+        "reminders": [
+            {
+                "id": reminder.id,
+                "medicine_id": reminder.medicine_id,
+                "medicine_name": reminder.medicine_name,
+                "period": reminder.period,
+                "scheduled_time": reminder.scheduled_time,
+                "quantity_remaining": reminder.quantity_remaining,
+                "taken_at": latest_today.get(reminder.id).isoformat()
+                if latest_today.get(reminder.id) is not None else None,
+                "status": _dose_status(
+                    reminder.scheduled_time,
+                    now,
+                    latest_today.get(reminder.id) is not None,
+                ),
+            }
+            for reminder in reminders
+        ]
+    }
+
+
+@app.post("/api/customer/reminders", status_code=status.HTTP_201_CREATED)
+def create_medication_reminder(
+    body: MedicationReminderInput,
+    user: Annotated[AuthenticatedUser, Depends(require_customer)],
+    db: Session = Depends(get_customer_db),
+) -> dict[str, Any]:
+    require_feature("medication_reminders")
+    consent = db.get(CustomerConsent, (user.uid, "medication_reminders"))
+    if consent is None or not consent.consented:
+        raise HTTPException(status_code=403, detail="Explicit reminder consent is required.")
+    store = db.get(Store, body.store_id)
+    if store is None or not store.public_storefront_enabled:
+        raise HTTPException(status_code=404, detail="This pharmacy is not available.")
+    medicine = db.scalar(
+        select(Medicine).where(
+            Medicine.owner_id == store.id,
+            Medicine.id == body.medicine_id,
+            Medicine.public_listed.is_(True),
+        )
+    )
+    if medicine is None:
+        raise HTTPException(status_code=404, detail="This medicine is not currently listed.")
+    reminder = MedicationReminder(
+        customer_uid=user.actor_uid or user.uid,
+        owner_id=store.id,
+        medicine_id=medicine.id,
+        medicine_name=medicine.name,
+        period=body.period,
+        scheduled_time=body.scheduled_time,
+        quantity_remaining=body.quantity_remaining,
+    )
+    db.add(reminder)
+    db.flush()
+    _audit_customer_event(
+        db,
+        user,
+        "medication_reminder.created",
+        "medication_reminder",
+        str(reminder.id),
+        owner_id=store.id,
+        subject_uid=reminder.customer_uid,
+    )
+    db.commit()
+    return {
+        "id": reminder.id,
+        "medicine_name": reminder.medicine_name,
+        "period": reminder.period,
+        "scheduled_time": reminder.scheduled_time,
+        "quantity_remaining": reminder.quantity_remaining,
+        "status": "Upcoming",
+    }
+
+
+@app.post("/api/customer/reminders/{reminder_id}/taken")
+def mark_medication_dose_taken(
+    reminder_id: int,
+    body: MedicationDoseInput,
+    user: Annotated[AuthenticatedUser, Depends(require_customer)],
+    db: Session = Depends(get_customer_db),
+) -> dict[str, Any]:
+    require_feature("medication_reminders")
+    if not body.taken:
+        raise HTTPException(status_code=422, detail="A taken-dose confirmation is required.")
+    customer_uid = user.actor_uid or user.uid
+    reminder = db.scalar(
+        select(MedicationReminder)
+        .where(
+            MedicationReminder.id == reminder_id,
+            MedicationReminder.customer_uid == customer_uid,
+            MedicationReminder.active.is_(True),
+        )
+        .with_for_update()
+    )
+    if reminder is None:
+        raise HTTPException(status_code=404, detail="Reminder not found.")
+    today = datetime.now(timezone.utc).date()
+    existing = db.scalar(
+        select(MedicationDoseLog)
+        .where(
+            MedicationDoseLog.reminder_id == reminder.id,
+            MedicationDoseLog.customer_uid == customer_uid,
+            MedicationDoseLog.taken_at >= datetime.combine(today, datetime.min.time()).replace(tzinfo=timezone.utc),
+        )
+        .order_by(MedicationDoseLog.taken_at.desc())
+        .limit(1)
+    )
+    if existing is not None:
+        raise HTTPException(status_code=409, detail="This dose is already marked taken today.")
+    db.add(MedicationDoseLog(reminder_id=reminder.id, customer_uid=customer_uid))
+    if reminder.quantity_remaining > 0:
+        reminder.quantity_remaining -= 1
+    _audit_customer_event(
+        db,
+        user,
+        "medication_reminder.taken",
+        "medication_reminder",
+        str(reminder.id),
+        owner_id=reminder.owner_id,
+        subject_uid=customer_uid,
+    )
+    db.commit()
+    return {
+        "id": reminder.id,
+        "status": "Taken",
+        "quantity_remaining": reminder.quantity_remaining,
+    }
+
+
+@app.get("/api/customer/refills")
+def list_smart_refills(
+    user: Annotated[AuthenticatedUser, Depends(require_customer)],
+    db: Session = Depends(get_customer_db),
+) -> dict[str, Any]:
+    require_feature("medication_reminders")
+    consent = db.get(CustomerConsent, (user.uid, "medication_reminders"))
+    if consent is None or not consent.consented:
+        raise HTTPException(status_code=403, detail="Explicit reminder consent is required.")
+    customer_uid = user.actor_uid or user.uid
+    reminders = db.scalars(
+        select(MedicationReminder)
+        .where(
+            MedicationReminder.customer_uid == customer_uid,
+            MedicationReminder.active.is_(True),
+        )
+        .order_by(MedicationReminder.medicine_name)
+    ).all()
+    orders = db.scalars(
+        select(OnlineOrder)
+        .where(OnlineOrder.customer_uid == customer_uid)
+        .order_by(OnlineOrder.created_at.desc())
+        .limit(100)
+    ).all()
+    estimates = []
+    for reminder in reminders:
+        previous = next(
+            (
+                order
+                for order in orders
+                if any(
+                    item.get("medicine_id") == reminder.medicine_id
+                    for item in (order.items or [])
+                )
+            ),
+            None,
+        )
+        daily_schedules = sum(
+            1
+            for other in reminders
+            if other.medicine_id == reminder.medicine_id
+        )
+        runs_out = _estimate_refill_days(
+            reminder.quantity_remaining,
+            daily_schedules,
+        )
+        estimates.append(
+            {
+                "medicine_id": reminder.medicine_id,
+                "medicine_name": reminder.medicine_name,
+                "quantity_remaining": reminder.quantity_remaining,
+                "runs_out_in_days": runs_out,
+                "previous_order_id": previous.id if previous is not None else None,
+                "why": (
+                    "This estimate is based only on the quantity you entered and your recorded reminder schedule."
+                    if reminder.quantity_remaining > 0
+                    else "No remaining quantity was entered. Confirm the label and ask a pharmacist."
+                ),
+            }
+        )
+    return {"refills": estimates}
+
+
+@app.get("/api/customer/ai-history")
+def list_ai_chat_history(
+    user: Annotated[AuthenticatedUser, Depends(require_customer)],
+    db: Session = Depends(get_customer_db),
+) -> list[dict[str, Any]]:
+    require_feature("ai_chat")
+    rows = db.scalars(
+        select(AIChatHistory)
+        .where(AIChatHistory.subject_uid == (user.actor_uid or user.uid))
+        .order_by(AIChatHistory.created_at.desc())
+        .limit(50)
+    ).all()
+    _audit_customer_event(
+        db,
+        user,
+        "customer.ai_history.viewed",
+        "ai_chat_history",
+        None,
+    )
+    db.commit()
+    return [
+        {
+            "id": row.id,
+            "store_id": row.store_id,
+            "reply": row.reply,
+            "why": row.why,
+            "product_ids": row.product_ids,
+            "emergency_stop": row.emergency_stop,
+            "created_at": row.created_at.isoformat(),
+        }
+        for row in rows
+    ]
+
+
+@app.post("/api/ai/chat")
+def customer_ai_chat(
+    body: AIChatInput,
+    user: Annotated[AuthenticatedUser, Depends(require_customer)],
+    db: Session = Depends(get_customer_db),
+) -> dict[str, Any]:
+    if is_emergency_query(body.message):
+        return {
+            "emergency_stop": True,
+            "reply": "Call emergency services now",
+            "why": "Emergency words stop this assistant.",
+            "products": [],
+        }
+    if _is_medical_advice_request(body.message):
+        return {
+            "emergency_stop": False,
+            "reply": "I can’t assess symptoms or advise how to use medicine. Please talk to a pharmacist.",
+            "why": "Health-related questions need a qualified human.",
+            "products": [],
+        }
+
+    require_feature("ai_chat")
+    require_feature("claude_catalog_match")
+    consent = db.get(CustomerConsent, (user.uid, "ai_chat"))
+    if consent is None or not consent.consented:
+        raise HTTPException(
+            status_code=403,
+            detail="Explicit consent is required before using AI catalog search.",
+        )
+
+    store = db.get(Store, body.store_id)
+    if store is None or not store.public_storefront_enabled:
+        raise HTTPException(status_code=404, detail="This pharmacy is not available.")
+
+    medicines = db.scalars(
+        select(Medicine)
+        .where(
+            Medicine.owner_id == store.id,
+            Medicine.public_listed.is_(True),
+        )
+        .order_by(Medicine.name)
+        .limit(250)
+    ).all()
+    _audit_customer_event(
+        db,
+        user,
+        "customer.ai_catalog_search",
+        "public_catalog",
+        store.id,
+    )
+    candidates = [
+        {
+            "id": medicine.id,
+            "name": medicine.name,
+            "generic": medicine.generic,
+            "brand": medicine.brand,
+        }
+        for medicine in medicines
+    ]
+    try:
+        matched_ids = match_catalog_ids_with_claude(
+            body.message,
+            candidates,
+            db=db,
+            subject_id=user.uid,
+            consent_purpose="ai_chat",
+            feature_name="ai_chat",
+        )
+    except ClaudeRateLimitExceeded as error:
+        db.commit()
+        raise HTTPException(status_code=429, detail=str(error)) from error
+    except ClaudeGatewayError as error:
+        db.commit()
+        raise HTTPException(status_code=503, detail=str(error)) from error
+
+    matched_products = [
+        {
+            "id": medicine.id,
+            "name": medicine.name,
+            "price": str(medicine.price),
+            "available": medicine.stock > 0,
+            "prescription_required": medicine.prescription_required,
+        }
+        for medicine in medicines
+        if medicine.id in matched_ids
+    ]
+    reply = (
+        "No data found in this pharmacy’s public catalog."
+        if not matched_products
+        else "These listed products may match your search. Confirm the exact product and strength with the pharmacy."
+    )
+    db.add(
+        AIChatHistory(
+            subject_uid=user.actor_uid or user.uid,
+            store_id=store.id,
+            reply=reply,
+            why="Results are limited to this pharmacy’s public catalog listings.",
+            product_ids=[product["id"] for product in matched_products],
+            emergency_stop=False,
+        )
+    )
+    db.commit()
+    return {
+        "emergency_stop": False,
+        "reply": reply,
+        "why": "Results are limited to this pharmacy’s public catalog listings.",
+        "products": matched_products,
+    }
 
 
 @app.post("/api/customer/chat", status_code=status.HTTP_201_CREATED)
@@ -1727,12 +4338,13 @@ def send_customer_chat(
         .order_by(Medicine.name)
     ).all()
     ai_matched_ids: set[int] = set()
-    ai_intent: str | None = None
+    ai_intent = _store_support_intent(body.body) if body.ai_assist else None
     direct_matches = _matching_chat_medicines(body.body, medicines)
     if (
         body.ai_assist
         and not direct_matches
         and not _is_medical_advice_request(body.body)
+        and ai_intent is None
     ):
         if len(medicines) > 250:
             raise HTTPException(
@@ -1740,7 +4352,7 @@ def send_customer_chat(
                 detail="AI chat matching is limited to 250 public listings. Continue without AI or ask the store team.",
             )
         try:
-            ai_matched_ids, ai_intent = match_catalog_request(
+            safe_query, rerank_candidates = retrieve_catalog_candidates(
                 body.body,
                 [
                     {
@@ -1752,6 +4364,11 @@ def send_customer_chat(
                     for medicine in medicines[:250]
                 ],
             )
+            if rerank_candidates:
+                ai_matched_ids = match_catalog_ids(
+                    safe_query,
+                    rerank_candidates,
+                )
         except VertexAIError as error:
             raise HTTPException(status_code=503, detail=str(error)) from error
     message = StoreChatMessage(

@@ -1,0 +1,1 @@
+Transcribe only information visibly printed in the supplied medical report. Do not diagnose, infer missing values, or add medical advice. Use null for unclear fields and confidence below 0.5 for unclear values. Return the exact JSON schema supplied. For a non-medical image, return {"error":"not_a_medical_report","sections":[],"unreadable_parts":[]}. Never return a guess.

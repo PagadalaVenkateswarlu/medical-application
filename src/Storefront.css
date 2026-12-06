@@ -2965,3 +2965,1285 @@
 .storefront-page.storefront-theme-dark .storefront-chat-launcher {
   color: #142019;
 }
+
+.storefront-page .storefront-home-hero h1 em,
+.storefront-page .storefront-home-hero .storefront-eyebrow {
+  color: #0b6b5c;
+}
+
+.storefront-home-hero > p:not(.storefront-eyebrow) {
+  max-width: 720px;
+}
+
+.storefront-search-input-wrap {
+  display: flex;
+  min-width: 0;
+  gap: 8px;
+}
+
+.storefront-search-input-wrap input {
+  min-width: 0;
+  flex: 1;
+}
+
+.storefront-voice-button {
+  min-width: 68px;
+  min-height: 46px;
+  padding: 8px 12px;
+  border: 1px solid #b9d1ca;
+  border-radius: 12px;
+  background: #fff;
+  color: #0b6b5c;
+  cursor: pointer;
+  font: inherit;
+  font-weight: 700;
+}
+
+.storefront-voice-button:disabled {
+  cursor: wait;
+}
+
+.storefront-quick-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 9px;
+  margin-top: 16px;
+}
+
+.storefront-quick-chips button,
+.storefront-quick-chips a {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  justify-content: center;
+  padding: 8px 14px;
+  border: 1px solid #cfe0da;
+  border-radius: 999px;
+  background: #fff;
+  color: #0b6b5c;
+  cursor: pointer;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 650;
+  text-decoration: none;
+}
+
+.storefront-home-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+  margin: 4px 0 24px;
+}
+
+.storefront-home-card {
+  min-width: 0;
+  min-height: 150px;
+  padding: 20px;
+  border: 1px solid #dce8e3;
+  border-radius: 18px;
+  background: #fff;
+  color: #23372c;
+  box-shadow: 0 6px 22px #143d2f0a;
+  text-align: left;
+}
+
+.storefront-reorder-card {
+  grid-column: span 2;
+}
+
+.storefront-reorder-card h2 {
+  margin: 0 0 8px;
+  color: #183c34;
+  font-size: 19px;
+}
+
+.storefront-home-card p:not(.storefront-eyebrow) {
+  color: #64746a;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.storefront-feature-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  cursor: pointer;
+  font: inherit;
+}
+
+.storefront-feature-card:disabled {
+  cursor: not-allowed;
+  opacity: .75;
+}
+
+.storefront-feature-card strong {
+  font-size: 15px;
+}
+
+.storefront-feature-icon {
+  display: grid;
+  width: 40px;
+  height: 40px;
+  place-items: center;
+  border-radius: 13px;
+  background: #e8f4f0;
+  color: #0b6b5c;
+  font-size: 22px;
+  font-weight: 700;
+}
+
+.storefront-feature-status {
+  display: inline-flex;
+  min-height: 28px;
+  align-items: center;
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: #fff3d8;
+  color: #7a5610;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.storefront-feature-status.status-in-range {
+  background: #e5f4ec;
+  color: #216442;
+}
+
+.storefront-dose-reminders {
+  display: grid;
+  gap: 16px;
+  margin: 20px 0;
+  padding: clamp(18px, 3vw, 28px);
+  border: 1px solid #dce8e3;
+  border-radius: 20px;
+  background: #fff;
+  box-shadow: 0 8px 28px #143d2f0a;
+}
+
+.storefront-dose-reminders h2,
+.storefront-dose-groups h3,
+.storefront-refill-list h3 {
+  margin: 0 0 8px;
+  color: #183c34;
+}
+
+.storefront-reminder-form {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr)) auto;
+  align-items: end;
+  gap: 10px;
+}
+
+.storefront-reminder-form label {
+  display: grid;
+  gap: 6px;
+  color: #52665c;
+  font-size: 13px;
+}
+
+.storefront-reminder-form input,
+.storefront-reminder-form select,
+.storefront-reminder-form button {
+  min-height: 46px;
+}
+
+.storefront-dose-groups {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.storefront-dose-groups article,
+.storefront-refill-list article {
+  display: grid;
+  gap: 10px;
+  min-height: 120px;
+  padding: 14px;
+  border: 1px solid #e1ebe6;
+  border-radius: 14px;
+  background: #f8fbf9;
+}
+
+.storefront-dose-row,
+.storefront-refill-list article > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.storefront-dose-row > div {
+  display: grid;
+  gap: 3px;
+}
+
+.storefront-refill-list {
+  display: grid;
+  gap: 10px;
+}
+
+.storefront-refill-list article p {
+  margin: 0;
+  color: #64746a;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.storefront-page.storefront-theme-dark .storefront-dose-reminders,
+.storefront-page.storefront-theme-dark .storefront-dose-groups article,
+.storefront-page.storefront-theme-dark .storefront-refill-list article {
+  border-color: #3b5147;
+  background: #1d2c25;
+  color: #e6f0e9;
+}
+
+.storefront-page.storefront-theme-dark .storefront-dose-reminders h2,
+.storefront-page.storefront-theme-dark .storefront-dose-groups h3,
+.storefront-page.storefront-theme-dark .storefront-refill-list h3 {
+  color: #e6f0e9;
+}
+
+.storefront-interaction-checker,
+.storefront-symptom-check,
+.storefront-medical-reports {
+  display: grid;
+  gap: 16px;
+  margin: 20px 0;
+  padding: clamp(18px, 3vw, 28px);
+  border: 1px solid #dce8e3;
+  border-radius: 20px;
+  background: #fff;
+  box-shadow: 0 8px 28px #143d2f0a;
+}
+
+.storefront-interaction-chips,
+.storefront-symptom-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.storefront-interaction-chips button,
+.storefront-symptom-options button {
+  min-height: 44px;
+  padding: 10px 14px;
+  border: 1px solid #d7e5df;
+  border-radius: 12px;
+  background: #fff;
+  color: #183c34;
+  cursor: pointer;
+  font: inherit;
+  font-weight: 700;
+}
+
+.storefront-interaction-chips button.is-selected,
+.storefront-symptom-options button:hover {
+  border-color: #0b6b5c;
+  background: #e5f4ec;
+  color: #0b6b5c;
+}
+
+.storefront-interaction-results,
+.storefront-symptom-result,
+.storefront-symptom-question {
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid #e1ebe6;
+  border-radius: 14px;
+  background: #f8fbf9;
+}
+
+.storefront-interaction-results article {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid #e1ebe6;
+  border-radius: 12px;
+  background: #fff;
+}
+
+.storefront-emergency-fixed {
+  position: relative;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: #fff3d8;
+  color: #7a5610;
+  font-weight: 800;
+}
+
+.storefront-symptom-progress {
+  height: 8px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: #dce8e3;
+}
+
+.storefront-symptom-progress span {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: #0b6b5c;
+  transition: width .2s ease;
+}
+
+.storefront-symptom-options button {
+  min-width: 120px;
+  min-height: 52px;
+  flex: 1 1 160px;
+}
+
+.storefront-medical-reports h2,
+.storefront-report-confirm h3,
+.storefront-report-confirm h4 {
+  margin: 0 0 8px;
+  color: #183c34;
+}
+
+.storefront-report-form,
+.storefront-report-confirm {
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid #e1ebe6;
+  border-radius: 14px;
+  background: #f8fbf9;
+}
+
+.storefront-report-form label,
+.storefront-report-confirm label {
+  display: grid;
+  gap: 6px;
+}
+
+.storefront-report-form input,
+.storefront-report-confirm input {
+  min-height: 46px;
+}
+
+.storefront-report-test,
+.storefront-report-list article {
+  display: grid;
+  grid-template-columns: minmax(140px, 1fr) 1fr 1fr auto;
+  align-items: center;
+  gap: 10px;
+  padding: 10px;
+  border: 1px solid #e1ebe6;
+  border-radius: 12px;
+  background: #fff;
+}
+
+.storefront-report-list {
+  display: grid;
+  gap: 10px;
+}
+
+.storefront-report-list article {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.storefront-report-list article div {
+  display: grid;
+  gap: 3px;
+}
+
+.storefront-report-list article p {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: #64746a;
+  line-height: 1.5;
+}
+
+.storefront-page.storefront-theme-dark .storefront-medical-reports,
+.storefront-page.storefront-theme-dark .storefront-report-form,
+.storefront-page.storefront-theme-dark .storefront-report-confirm,
+.storefront-page.storefront-theme-dark .storefront-report-test,
+.storefront-page.storefront-theme-dark .storefront-report-list article {
+  border-color: #3b5147;
+  background: #1d2c25;
+  color: #e6f0e9;
+}
+
+.storefront-page.storefront-theme-dark .storefront-medical-reports h2,
+.storefront-page.storefront-theme-dark .storefront-report-confirm h3,
+.storefront-page.storefront-theme-dark .storefront-report-confirm h4 {
+  color: #e6f0e9;
+}
+
+.storefront-agent-platform,
+.storefront-advanced-care {
+  display: grid;
+  gap: 16px;
+  margin: 20px 0;
+  padding: clamp(18px, 3vw, 28px);
+  border: 1px solid #dce8e3;
+  border-radius: 20px;
+  background: #fff;
+  box-shadow: 0 8px 28px #143d2f0a;
+}
+
+.storefront-agent-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+}
+
+.storefront-agent-form input,
+.storefront-agent-form button {
+  min-height: 46px;
+}
+
+.storefront-agent-result,
+.storefront-agent-plan {
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid #e1ebe6;
+  border-radius: 14px;
+  background: #f8fbf9;
+}
+
+.storefront-agent-result > div {
+  display: grid;
+  gap: 4px;
+}
+
+.storefront-agent-plan article {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  padding: 10px;
+  border: 1px solid #e1ebe6;
+  border-radius: 12px;
+  background: #fff;
+}
+
+.storefront-agent-plan article > span {
+  display: grid;
+  width: 30px;
+  height: 30px;
+  place-items: center;
+  border-radius: 50%;
+  background: #e5f4ec;
+  color: #0b6b5c;
+  font-weight: 800;
+}
+
+.storefront-agent-plan article div {
+  display: grid;
+  gap: 3px;
+}
+
+.storefront-agent-plan-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.storefront-advanced-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.storefront-advanced-grid article {
+  display: grid;
+  gap: 8px;
+  min-height: 130px;
+  padding: 16px;
+  border: 1px solid #e1ebe6;
+  border-radius: 14px;
+  background: #f8fbf9;
+}
+
+.storefront-advanced-grid article p {
+  margin: 0;
+  color: #64746a;
+  line-height: 1.5;
+}
+
+.feature-availability-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+  gap: 12px;
+}
+
+.feature-availability-card {
+  display: grid;
+  align-content: start;
+  gap: 9px;
+  min-width: 0;
+  padding: 15px;
+  border: 1px solid #e1ebe6;
+  border-radius: 14px;
+  background: #f8fbf9;
+}
+
+.feature-availability-card-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.feature-availability-card h3 {
+  margin: 0;
+  color: #19392f;
+  font-size: 15px;
+}
+
+.feature-availability-readiness,
+.feature-availability-state {
+  display: inline-flex;
+  width: fit-content;
+  align-items: center;
+  padding: 4px 8px;
+  border: 1px solid #d5e0d9;
+  border-radius: 999px;
+  background: #fff;
+  color: #52635a;
+  font-size: 11px;
+  font-weight: 750;
+  line-height: 1.3;
+}
+
+.feature-availability-state.state-enabled {
+  border-color: #b7ddc9;
+  background: #eaf7ef;
+  color: #17613c;
+}
+
+.feature-availability-state.state-disabled {
+  border-color: #ead8a8;
+  background: #fff9e9;
+  color: #59491e;
+}
+
+.feature-availability-state.state-unavailable {
+  border-color: #edc7c7;
+  background: #fff2f2;
+  color: #8a3030;
+}
+
+.feature-availability-card p,
+.feature-availability-footnote,
+.feature-availability-error {
+  margin: 0;
+  color: #64746a;
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.feature-availability-open {
+  width: fit-content;
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  color: #0b6b5c;
+  font-size: 13px;
+  font-weight: 750;
+  text-underline-offset: 3px;
+}
+
+.feature-availability-footnote {
+  padding-top: 4px;
+}
+
+.feature-availability-error {
+  color: #8a3030;
+}
+
+.feature-availability-page {
+  min-height: 100%;
+}
+
+.prescription-review-dashboard-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.storefront-page.storefront-theme-dark .storefront-advanced-care,
+.storefront-page.storefront-theme-dark .storefront-advanced-grid article,
+.storefront-page.storefront-theme-dark .feature-availability-card {
+  border-color: #3b5147;
+  background: #1d2c25;
+  color: #e6f0e9;
+}
+
+.storefront-page.storefront-theme-dark .feature-availability-card h3 {
+  color: #e6f0e9;
+}
+
+.storefront-page.storefront-theme-dark .feature-availability-card p,
+.storefront-page.storefront-theme-dark .feature-availability-footnote {
+  color: #bbcabf;
+}
+
+.storefront-page.storefront-theme-dark .feature-availability-open {
+  color: #9dc5a6;
+}
+
+.dark-theme .feature-availability-page,
+.dark-theme .feature-availability-card {
+  border-color: #3b5147;
+  background: #1d2c25;
+  color: #e6f0e9;
+}
+
+.dark-theme .feature-availability-card h3 {
+  color: #e6f0e9;
+}
+
+.dark-theme .feature-availability-card p,
+.dark-theme .feature-availability-footnote {
+  color: #bbcabf;
+}
+
+.dark-theme .feature-availability-open {
+  color: #9dc5a6;
+}
+
+.storefront-ai-assistant {
+  margin: 20px 0;
+  padding: clamp(18px, 3vw, 28px);
+  border: 1px solid #dce8e3;
+  border-radius: 20px;
+  background: #fff;
+  box-shadow: 0 8px 28px #143d2f0a;
+}
+
+.storefront-ai-assistant-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 20px;
+}
+
+.storefront-ai-assistant-heading h2 {
+  margin: 0;
+  color: #183c34;
+  font-size: clamp(21px, 3vw, 28px);
+}
+
+.storefront-ai-assistant-heading p:not(.storefront-eyebrow) {
+  max-width: 680px;
+  color: #64746a;
+  line-height: 1.55;
+}
+
+.storefront-ai-chat-consent {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 18px 0;
+  color: #52665c;
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.storefront-ai-chat-consent input {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 auto;
+  margin: 2px 0 0;
+  accent-color: #0b6b5c;
+}
+
+.storefront-ai-chat-messages {
+  display: grid;
+  max-height: 340px;
+  gap: 12px;
+  overflow: auto;
+  padding: 12px;
+  border: 1px solid #e6eeea;
+  border-radius: 14px;
+  background: #f8fbf9;
+}
+
+.storefront-ai-chat-messages > p,
+.storefront-ai-chat-message > p {
+  margin: 0;
+  color: #44594e;
+  line-height: 1.5;
+}
+
+.storefront-ai-chat-message {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid #e1ebe6;
+  border-radius: 12px;
+  background: white;
+}
+
+.storefront-ai-chat-message small {
+  color: #64746a;
+  line-height: 1.5;
+}
+
+.storefront-ai-chat-message.is-emergency {
+  border-color: #df8d82;
+  background: #fff3f1;
+}
+
+.storefront-ai-chat-question {
+  color: #0b6b5c !important;
+}
+
+.storefront-emergency-banner {
+  padding: 12px;
+  border-radius: 10px;
+  background: #a3291c;
+  color: #fff !important;
+  font-weight: 800;
+}
+
+.storefront-ai-product {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 12px;
+  padding-top: 10px;
+  border-top: 1px solid #e6eeea;
+}
+
+.storefront-ai-product > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.storefront-ai-product > div > small {
+  flex-basis: 100%;
+  color: #7a5610;
+}
+
+.storefront-stock-tag {
+  padding: 4px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.storefront-stock-tag.is-available {
+  background: #e5f4ec;
+  color: #216442;
+}
+
+.storefront-stock-tag.is-low {
+  background: #fff3d8;
+  color: #7a5610;
+}
+
+.storefront-ai-chat-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.storefront-ai-chat-form input,
+.storefront-ai-chat-form button {
+  min-height: 46px;
+}
+
+.storefront-ai-chat-pharmacy {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+  color: #52665c;
+  font-size: 13px;
+}
+
+.storefront-ai-chat-pharmacy select {
+  min-width: min(100%, 220px);
+}
+
+.storefront-ai-chat-safety {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 14px;
+}
+
+.storefront-ai-chat-safety .medical-disclaimer {
+  color: #435b56;
+}
+
+.storefront-mobile-nav {
+  display: none;
+}
+
+.storefront-page.storefront-theme-dark .storefront-home-card,
+.storefront-page.storefront-theme-dark .storefront-ai-assistant,
+.storefront-page.storefront-theme-dark .storefront-ai-chat-message,
+.storefront-page.storefront-theme-dark .storefront-quick-chips button,
+.storefront-page.storefront-theme-dark .storefront-quick-chips a,
+.storefront-page.storefront-theme-dark .storefront-voice-button {
+  border-color: #3b5147;
+  background: #1d2c25;
+  color: #e6f0e9;
+}
+
+.storefront-page.storefront-theme-dark .storefront-ai-chat-messages {
+  border-color: #3b5147;
+  background: #17241e;
+}
+
+.storefront-page.storefront-theme-dark .storefront-ai-assistant-heading h2,
+.storefront-page.storefront-theme-dark .storefront-reorder-card h2 {
+  color: #e6f0e9;
+}
+
+.storefront-prescription-scan {
+  display: grid;
+  gap: 16px;
+  margin: 20px 0;
+  padding: clamp(18px, 3vw, 28px);
+  border: 1px solid #dce8e3;
+  border-radius: 20px;
+  background: #fff;
+  box-shadow: 0 8px 28px #143d2f0a;
+}
+
+.storefront-prescription-scan h2,
+.storefront-prescription-results h3 {
+  margin: 0 0 8px;
+  color: #183c34;
+}
+
+.storefront-prescription-scan > div > p:not(.storefront-eyebrow),
+.storefront-prescription-results > p {
+  color: #64746a;
+  line-height: 1.55;
+}
+
+.storefront-prescription-scan-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: end;
+  gap: 12px;
+}
+
+.storefront-prescription-scan-form label,
+.storefront-admin-bill-form label {
+  display: grid;
+  gap: 6px;
+}
+
+.storefront-prescription-scan-form input,
+.storefront-prescription-scan-form select,
+.storefront-prescription-scan-form button {
+  min-height: 46px;
+}
+
+.storefront-prescription-preview {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.storefront-prescription-preview img {
+  width: 76px;
+  height: 76px;
+  border-radius: 10px;
+  object-fit: cover;
+}
+
+.storefront-prescription-results {
+  display: grid;
+  gap: 10px;
+  padding: 16px;
+  border: 1px solid #e1ebe6;
+  border-radius: 14px;
+  background: #f8fbf9;
+}
+
+.storefront-prescription-line {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  min-height: 58px;
+  padding: 10px;
+  border: 1px solid #dce8e3;
+  border-radius: 12px;
+  background: #fff;
+}
+
+.storefront-prescription-line input {
+  width: 20px;
+  height: 20px;
+  accent-color: #0b6b5c;
+}
+
+.storefront-prescription-line > span:first-of-type {
+  display: grid;
+  gap: 4px;
+}
+
+.storefront-prescription-line small,
+.storefront-prescription-owner-photo small {
+  color: #64746a;
+}
+
+.storefront-prescription-queue {
+  display: grid;
+  gap: 14px;
+  margin: 18px 0;
+  padding: 16px;
+  border: 1px solid #dce8e3;
+  border-radius: 18px;
+  background: #fff;
+}
+
+.storefront-prescription-feature-status {
+  padding: 14px 16px;
+  border: 1px solid #ead8a8;
+  border-radius: 12px;
+  background: #fff9e9;
+  color: #59491e;
+}
+
+.storefront-prescription-feature-status p {
+  margin: 6px 0 0;
+}
+
+.storefront-prescription-feature-status code {
+  overflow-wrap: anywhere;
+}
+
+.prescription-review-dashboard-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  margin-bottom: 20px;
+}
+
+.prescription-review-dashboard-card h2 {
+  margin: 4px 0 6px;
+}
+
+.prescription-review-dashboard-card p {
+  max-width: 760px;
+  margin: 0;
+  color: #64746a;
+}
+
+.prescription-review-dashboard-card code {
+  overflow-wrap: anywhere;
+}
+
+.storefront-prescription-review-card {
+  display: grid;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid #e1ebe6;
+  border-radius: 14px;
+  background: #f8fbf9;
+}
+
+.storefront-prescription-review-grid {
+  display: grid;
+  grid-template-columns: minmax(240px, .8fr) minmax(360px, 1.2fr);
+  gap: 16px;
+}
+
+.storefront-prescription-review-photo,
+.storefront-prescription-extracted {
+  display: grid;
+  align-content: start;
+  gap: 10px;
+}
+
+.storefront-prescription-review-photo img {
+  width: min(100%, 520px);
+  max-height: 520px;
+  border: 1px solid #dce8e3;
+  border-radius: 12px;
+  object-fit: contain;
+  background: #fff;
+}
+
+.storefront-prescription-extracted table {
+  width: 100%;
+  border-collapse: collapse;
+  background: #fff;
+}
+
+.storefront-prescription-extracted th,
+.storefront-prescription-extracted td {
+  padding: 8px;
+  border: 1px solid #e1ebe6;
+  text-align: left;
+  font-size: 12px;
+}
+
+.storefront-prescription-flags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.storefront-prescription-review {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(260px, .8fr);
+  gap: 16px;
+  align-items: start;
+  padding: 14px;
+  border: 1px solid #e1ebe6;
+  border-radius: 14px;
+  background: #f8fbf9;
+}
+
+.storefront-prescription-owner-photo {
+  display: grid;
+  justify-items: start;
+  gap: 10px;
+}
+
+.storefront-prescription-owner-photo img {
+  width: min(100%, 420px);
+  max-height: 480px;
+  border: 1px solid #dce8e3;
+  border-radius: 12px;
+  object-fit: contain;
+  background: #fff;
+}
+
+.storefront-prescription-owner-photo a {
+  color: #0b6b5c;
+  font-weight: 700;
+}
+
+.storefront-prescription-audit {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding-left: 22px;
+}
+
+.storefront-prescription-audit li span {
+  display: block;
+  color: #64746a;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.storefront-page.storefront-theme-dark .storefront-prescription-scan {
+  border-color: #3b5147;
+  background: #1d2c25;
+}
+
+.storefront-page.storefront-theme-dark .storefront-prescription-results,
+.storefront-page.storefront-theme-dark .storefront-prescription-review {
+  border-color: #3b5147;
+  background: #17241e;
+}
+
+.storefront-page.storefront-theme-dark .storefront-prescription-line {
+  border-color: #3b5147;
+  background: #1d2c25;
+  color: #e6f0e9;
+}
+
+.storefront-page.storefront-theme-dark .storefront-prescription-scan h2,
+.storefront-page.storefront-theme-dark .storefront-prescription-results h3 {
+  color: #e6f0e9;
+}
+
+@media (max-width: 900px) {
+  .storefront-home-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .prescription-review-dashboard-card {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+  .prescription-review-dashboard-actions {
+    width: 100%;
+  }
+  .storefront-prescription-review-grid {
+    grid-template-columns: 1fr;
+  }
+  .storefront-reminder-form {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .storefront-dose-groups {
+    grid-template-columns: 1fr;
+  }
+  .storefront-advanced-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 680px) {
+  .storefront-page {
+    padding-bottom: calc(104px + env(safe-area-inset-bottom));
+  }
+  .storefront-report-test {
+    grid-template-columns: 1fr;
+  }
+  .storefront-advanced-grid {
+    grid-template-columns: 1fr;
+  }
+  .prescription-review-dashboard-actions {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .storefront-home-hero {
+    padding-top: 34px;
+  }
+
+  .storefront-home-hero h1 {
+    font-size: clamp(32px, 9vw, 44px);
+  }
+
+  .storefront-search {
+    grid-template-columns: 1fr;
+  }
+
+  .storefront-search-input-wrap {
+    width: 100%;
+  }
+
+  .storefront-home-grid {
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+  }
+
+  .storefront-home-card {
+    min-height: 132px;
+    padding: 15px;
+    border-radius: 15px;
+  }
+
+  .storefront-reorder-card {
+    grid-column: span 2;
+  }
+
+  .storefront-ai-assistant-heading {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .storefront-ai-chat-form {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .storefront-ai-chat-form input {
+    grid-column: 1 / -1;
+  }
+
+  .storefront-prescription-scan-form,
+  .storefront-prescription-review {
+    grid-template-columns: 1fr;
+  }
+
+  .storefront-prescription-line {
+    grid-template-columns: 24px minmax(0, 1fr);
+  }
+
+  .storefront-prescription-line .storefront-stock-tag {
+    grid-column: 2;
+    justify-self: start;
+  }
+
+  .storefront-ai-product {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .storefront-ai-product .storefront-button {
+    grid-column: 1 / -1;
+  }
+
+  .storefront-mobile-nav {
+    position: fixed;
+    z-index: 20;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    padding: 7px 8px calc(7px + env(safe-area-inset-bottom));
+    border-top: 1px solid #d7e5df;
+    background: #fff;
+    box-shadow: 0 -8px 24px #143d2f12;
+  }
+
+  .storefront-mobile-nav a,
+  .storefront-mobile-nav button {
+    position: relative;
+    display: flex;
+    min-width: 44px;
+    min-height: 52px;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    border: 0;
+    border-radius: 10px;
+    background: transparent;
+    color: #0b6b5c;
+    cursor: pointer;
+    font: inherit;
+    font-size: 11px;
+    font-weight: 700;
+    text-decoration: none;
+  }
+
+  .storefront-mobile-nav span {
+    font-size: 19px;
+    line-height: 1;
+  }
+
+  .storefront-mobile-nav button:disabled {
+    color: #8d9992;
+    cursor: not-allowed;
+  }
+
+  .storefront-mobile-nav small {
+    position: absolute;
+    top: 2px;
+    right: calc(50% - 24px);
+    min-width: 18px;
+    padding: 2px 4px;
+    border-radius: 999px;
+    background: #0b6b5c;
+    color: white;
+    font-size: 10px;
+  }
+
+  .storefront-chat-launcher {
+    right: 16px;
+    bottom: calc(78px + env(safe-area-inset-bottom));
+  }
+
+  .storefront-chat-widget {
+    right: 12px;
+    bottom: calc(142px + env(safe-area-inset-bottom));
+    left: 12px;
+    width: auto;
+    max-height: min(68dvh, 560px);
+  }
+
+  .storefront-page.storefront-theme-dark .storefront-mobile-nav {
+    border-color: #3b5147;
+    background: #17241e;
+  }
+}

@@ -11,7 +11,7 @@ The India/Andhra Pradesh launch checklist is available at [`/compliance.html`](.
 - Identity Platform email/password sign-up and sign-in, email verification, and password recovery. The API independently verifies Identity Platform ID tokens, revoked sessions, email verification, and account roles; MFA is not required by the app.
 - React data access through the authenticated FastAPI API; the browser no longer connects directly to the database.
 - PostgreSQL models for stores, medicines, customers, sales, purchases, privacy requests, staff invitations, public order requests, and store/customer availability messages.
-- A customer catalog at `/shop` with location-first search using current location, Google Maps/Places selection, or a city/locality. Customers can browse participating stores and listed availability before signing in; a verified customer email is required to send an order or sourcing request. Each store manages its own public profile. Customers do not enter a PIN code. Nearby search is one-time and limited to 25 km; public pharmacy coordinates are shown as map pins when owners enable their storefront and save coordinates. Raw customer coordinates are used only for the search request and are not saved to their account or database. Medicine-name suggestions are limited to public listings in the selected area; a high-confidence, unambiguous spelling match is offered for the customer to select, not silently substituted. Customers should confirm the exact product and strength with the pharmacy. Optional, customer-opt-in Vertex AI Gemini matching separately helps with misspelled medicine names, synonyms, and safe store-support questions; replies are fixed server templates, not model-generated medical advice.
+- A customer catalog at `/shop` with location-first search using current location, Google Maps/Places selection, or a city/locality. Customers can browse participating stores and listed availability before signing in; a verified customer email is required to send an order or sourcing request. Each store manages its own public profile. Customers do not enter a PIN code. Nearby search is one-time and limited to 25 km; public pharmacy coordinates are shown as map pins when owners enable their storefront and save coordinates. Raw customer coordinates are used only for the search request and are not saved to their account or database. Medicine-name suggestions are limited to public listings in the selected area; a high-confidence, unambiguous spelling match is offered for the customer to select, not silently substituted. Customers should confirm the exact product and strength with the pharmacy. Optional customer-opt-in Vertex AI matching can verify obvious spelling errors against retrieved local listing names; it does not match synonyms or suggest substitutes. Store-support replies are fixed server templates, not model-generated medical advice.
 - Medicine catalog searches use POST request bodies instead of URL query strings to avoid placing medicine terms and location data in browser history and routine URL access logs. Customer and owner pages use responsive layouts; production security headers allow the opt-in geolocation, screenshot-capture, and Google Maps flows.
 - When a medicine has no available local match, customers can search the wider web and send a sourcing request with a captured/uploaded screenshot, quantity, and full delivery details to a selected pharmacy in their region. The selected store's owner inbox checks for new requests every 15 seconds; order-alert email goes to the store's configured notification email or contact email when SendGrid is configured. The pharmacy reviews the request, prepares a manually priced bill with payment instructions, and the customer can download it from their account. No online payment is collected.
 - Store owners can search the web for an official manufacturer package insert, enter a plain-language summary of its uses, precautions, and possible side effects, and attest that a responsible pharmacist reviewed it. The source URL and review date accompany the summary in the store inventory and public medicine listings. The “How to use” section directs customers to the exact leaflet and a pharmacist/clinician rather than giving dosage or treatment instructions. This is manual entry, not automated web scraping or AI-generated medical content. The app does not verify pharmacist credentials, source authenticity, or clinical accuracy. Synthetic demo medicines intentionally have no medical summaries.
@@ -21,9 +21,43 @@ The India/Andhra Pradesh launch checklist is available at [`/compliance.html`](.
 - Non-root Docker images, HTTPS GKE Ingress scaffold, Workload Identity service accounts, Secret Manager CSI mounts, one-off migration Job, and Cloud Build image pipeline.
 - Capacitor Android and iOS project scaffolding that packages the shared React/Vite app. The mobile build requires HTTPS API and website origins; native-device authentication, location permission prompts, and store release still need physical-device testing and account-specific setup.
 
+## Guided product tour
+
+The narrated walkthrough of customer and store pages is available from the [Berry-themed video player](./public/demo/index.html). It includes phone and laptop layouts, English captions, and a full-screen option.
+
 The customer purchase-history view is an owner-only, read-only reference built from sales for which the customer agreed to have contact details stored. It does not recommend, preselect, or dispense a repeat medicine; the exact product and current eligibility must be reviewed again for every sale. Do not store diagnoses, prescriptions, or dosage instructions.
 
 Safe AI expansion should stay operational: local or de-identified inventory demand and expiry summaries, with owner opt-in and explicit source data. Keep customer identity, contact, order, and health details out of model requests; do not add diagnosis, treatment, dose, or medicine-substitution features. Any new Vertex AI call needs a documented allowlist, fixed validated output, quotas, monitoring, and a non-AI fallback.
+
+### Phase 0 AI and privacy foundation
+
+The API now exposes server-side feature states at `GET /api/features`; all
+roadmap flags default to disabled. Customer consent records and append-only
+customer audit metadata are stored separately from health documents and
+protected with PostgreSQL RLS. The consent API is customer-authenticated, and
+the current records are limited to purpose, notice version, timestamps, and
+resource metadata. The existing `audit_events` table and customer transaction
+consent fields remain unchanged. Consent reads and changes are audited; later
+sensitive-record reads/uploads must add their own audit events before the
+corresponding feature is enabled.
+
+A backend-only Claude gateway is present for allowlisted, public-catalog
+matching. It requires the `claude_catalog_match` feature flag, a persisted
+customer opt-in, a server-side secret, strict JSON validation with one retry,
+emergency keyword blocking, and a bounded per-process request limit. The
+feature-flagged customer catalog assistant uses a separate `/api/ai/chat` route
+and requires persisted `ai_chat` consent; it can only return matches from the
+selected pharmacy's public listings. It does not provide medical advice, and
+the prompt is not retained by that route. Existing catalog and store-chat
+behavior remains unchanged. A per-process limiter is not a shared production
+quota; retain Cloud Armor protections and add a shared limiter before scaling
+API replicas. The catalog-only route does not send reports, prescriptions,
+clinical records, customer identity, contact, address, or order details to
+Claude. Product-name terms can still reveal health interests, which is why the
+feature requires explicit opt-in. This does not provide field-level
+encryption, tamper-proof audit storage, or a full customer health data
+export/deletion workflow; those remain prerequisites before storing medical
+records.
 
 ## Accounts and things you must create
 
@@ -198,11 +232,12 @@ kubectl logs job/schema-migration -n YOUR_NAMESPACE
 kubectl get jobs,pods -n YOUR_NAMESPACE
 ```
 
-After the Job succeeds, run the post-migration runtime/retention grants above as a database administrator (for example through the Cloud SQL Query Editor). Do not start the API unless the schema Job completed successfully and database role grants/RLS have been reviewed. The API Deployment is deliberately set to zero replicas. After successful migration and staging configuration, start one replica first:
+After the Job succeeds, run the post-migration runtime/retention grants above as a database administrator (for example through the Cloud SQL Query Editor). The base Kustomize set excludes the API and Ingress so the API cannot start before the schema Job and database role grants/RLS have been reviewed. After successful migration and staging configuration, apply the API Deployment, wait for readiness, and then apply the Ingress:
 
 ```powershell
-kubectl scale deployment/api --replicas=1 -n YOUR_NAMESPACE
+kubectl apply -f deploy/k8s/40-api.yaml
 kubectl rollout status deployment/api -n YOUR_NAMESPACE
+kubectl apply -f deploy/k8s/50-ingress.yaml
 ```
 
 Wait for the Google-managed certificate and HTTPS Ingress to become active, then test only with synthetic data. Check `kubectl describe managedcertificate frontend-managed-cert -n YOUR_NAMESPACE` and `kubectl describe ingress medicine-application -n YOUR_NAMESPACE`; certificate provisioning can take time and requires the hostname's DNS to point to this Ingress IP. Confirm the Identity Platform authorized domain matches the hostname before testing sign-up. Configure Cloud Armor/WAF and rate limits on the external load balancer before allowing public sign-up; this repository does not implement application-level rate limiting.

@@ -1,12 +1,14 @@
 # GCP staging gate
 
-The GKE and Cloud SQL templates are intentionally incomplete. They use required
-value placeholders and keep the API at zero replicas. Follow the project,
-Identity Platform, database-role, network, IAM, Secret Manager, and deployment
-sequence in the root [README](../README.md); do not put real customer or
-medicine-linked information into staging.
+The GKE and Cloud SQL templates are intentionally incomplete and use required
+value placeholders. The base Kustomize set excludes the API Deployment and
+Ingress; apply them separately only after the checks below pass. The API
+manifest requests one replica. Follow the project, Identity Platform,
+database-role, network, IAM, Secret Manager, and deployment sequence in the
+root [README](../README.md); do not put real customer or medicine-linked
+information into staging.
 
-Before scaling the API:
+Before applying the API Deployment:
 
 - Confirm Identity Platform email/password sign-in is enabled, MFA is not required,
   email verification is enforced, and a test owner can sign in using a verified
@@ -59,10 +61,15 @@ Before scaling the API:
   only that store's public listings and profile. Verify it declines
   medical-advice requests and routes unsupported questions to the store inbox.
   With Vertex AI enabled, verify the AI opt-in is off by default, AI search
-  requires a verified customer, model outputs can select only local catalog
-  IDs, and chat uses fixed safe replies. Verify known medical/symptom
-  keyword queries are not sent to Vertex AI, and model errors are surfaced
-  without a silent fallback. Check SendGrid notifications contain no
+  requires a verified customer, exact local matches do not call the model,
+  retrieved AI candidates are limited to the selected area's public listings,
+  and model output can select only those candidate IDs. Confirm requested
+  strengths and dosage forms are not changed, no synonyms or substitutions are
+  returned, unrelated query text is omitted, and no model call occurs without a
+  close catalog-name candidate. Store-support replies use fixed local rules;
+  verify the raw chat message is never sent to Vertex AI. Verify known
+  medical/symptom keyword queries are not sent to Vertex AI, and model errors
+  are surfaced without a silent fallback. Check SendGrid notifications contain no
   customer/order details and verify the owner dashboard holds the request
   information.
 - Verify the retention job removes aged customer order requests/chat only after
@@ -70,6 +77,16 @@ Before scaling the API:
   enabled.
 - Restore a backup into a separate test instance and validate restore,
   monitoring, incident-response, and rollback procedures.
+
+After all checks pass and the schema migration/runtime grants are verified,
+apply the API Deployment and wait for it to become ready before applying the
+Ingress:
+
+```powershell
+kubectl apply -f deploy/k8s/40-api.yaml
+kubectl rollout status deployment/api -n YOUR_NAMESPACE
+kubectl apply -f deploy/k8s/50-ingress.yaml
+```
 
 Prescription upload, pharmacist credential verification, payment capture,
 delivery scheduling, free-form generative chat, medical chat responses, and

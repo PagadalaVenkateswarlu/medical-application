@@ -14,7 +14,10 @@ import { apiRequest, publicApiRequest } from './lib/api'
 import { getAuthContinueUrl } from './lib/authContinueUrl'
 import { getCurrentPosition } from './lib/geolocation'
 import { getIdentityPlatformErrorMessage, identityPlatformAuth, isIdentityPlatformConfigured } from './lib/identityPlatform'
+import { loadFeatureFlags } from './lib/featureFlags'
 import { paletteOptions } from './lib/themePalettes'
+import { MedicalDisclaimer, TalkToPharmacist } from './MedicalSafety'
+import { FeatureAvailabilityGrid } from './FeatureAvailability'
 import MedicineLabelInformation from './MedicineLabelInformation'
 import { clearDevAuthSession, devAuthEnabled, getDevAuthUser, isDevAuthUser, startDevAuthSession } from './lib/devAuth'
 import GoogleLocationPicker from './GoogleLocationPicker'
@@ -231,6 +234,54 @@ export function CustomerStorefront() {
   const [chatOpen, setChatOpen] = useState(false)
   const [chatDraft, setChatDraft] = useState('')
   const [aiAssist, setAiAssist] = useState(false)
+  const [featureFlags, setFeatureFlags] = useState(null)
+  const [featureFlagsError, setFeatureFlagsError] = useState('')
+  const [aiChatConsent, setAiChatConsent] = useState(false)
+  const [aiChatConsentSubject, setAiChatConsentSubject] = useState('')
+  const [aiChatConsentBusy, setAiChatConsentBusy] = useState(false)
+  const [aiChatDraft, setAiChatDraft] = useState('')
+  const [aiChatMessages, setAiChatMessages] = useState([])
+  const [aiChatStore, setAiChatStore] = useState('')
+  const [aiChatBusy, setAiChatBusy] = useState(false)
+  const [aiChatError, setAiChatError] = useState('')
+  const [prescriptionConsent, setPrescriptionConsent] = useState(false)
+  const [prescriptionConsentSubject, setPrescriptionConsentSubject] = useState('')
+  const [prescriptionConsentBusy, setPrescriptionConsentBusy] = useState(false)
+  const [prescriptionStore, setPrescriptionStore] = useState('')
+  const [prescriptionImage, setPrescriptionImage] = useState('')
+  const [prescriptionImageName, setPrescriptionImageName] = useState('')
+  const [prescriptionResult, setPrescriptionResult] = useState(null)
+  const [prescriptionScanBusy, setPrescriptionScanBusy] = useState(false)
+  const [activePrescriptionScanId, setActivePrescriptionScanId] = useState(null)
+  const [reminderConsent, setReminderConsent] = useState(false)
+  const [reminderConsentSubject, setReminderConsentSubject] = useState('')
+  const [reminderConsentBusy, setReminderConsentBusy] = useState(false)
+  const [reminders, setReminders] = useState([])
+  const [smartRefills, setSmartRefills] = useState([])
+  const [reportConsent, setReportConsent] = useState(false)
+  const [reportConsentSubject, setReportConsentSubject] = useState('')
+  const [reportConsentBusy, setReportConsentBusy] = useState(false)
+  const [reportFile, setReportFile] = useState('')
+  const [reportFileName, setReportFileName] = useState('')
+  const [reportCapture, setReportCapture] = useState(null)
+  const [reportBusy, setReportBusy] = useState(false)
+  const [medicalReports, setMedicalReports] = useState([])
+  const [interactionConsent, setInteractionConsent] = useState(false)
+  const [interactionConsentSubject, setInteractionConsentSubject] = useState('')
+  const [interactionConsentBusy, setInteractionConsentBusy] = useState(false)
+  const [interactionStore, setInteractionStore] = useState('')
+  const [interactionIds, setInteractionIds] = useState([])
+  const [interactionResult, setInteractionResult] = useState(null)
+  const [symptomQuestions, setSymptomQuestions] = useState([])
+  const [symptomStep, setSymptomStep] = useState(0)
+  const [symptomAnswers, setSymptomAnswers] = useState({})
+  const [symptomResult, setSymptomResult] = useState(null)
+  const [agentMessage, setAgentMessage] = useState('')
+  const [agentResult, setAgentResult] = useState(null)
+  const [agentWorkflow, setAgentWorkflow] = useState(null)
+  const [agentBusy, setAgentBusy] = useState(false)
+  const searchInputRef = useRef(null)
+  const aiChatInputRef = useRef(null)
   const [sourcingStore, setSourcingStore] = useState('')
   const [sourcingOpen, setSourcingOpen] = useState(false)
   const [sourcingImage, setSourcingImage] = useState('')
@@ -238,6 +289,129 @@ export function CustomerStorefront() {
   const [capturingScreen, setCapturingScreen] = useState(false)
   const orderRefreshController = useRef(null)
   const orderRefreshLastAt = useRef(0)
+
+  useEffect(() => {
+    let active = true
+    void loadFeatureFlags()
+      .then((result) => {
+        if (active) {
+          setFeatureFlags(result)
+          setFeatureFlagsError('')
+        }
+      })
+      .catch((cause) => {
+        if (active) setFeatureFlagsError(cause instanceof Error ? cause.message : 'AI settings could not be loaded.')
+      })
+    return () => { active = false }
+  }, [])
+
+  useEffect(() => {
+    if (!account) return undefined
+    let active = true
+    void apiRequest('/api/customer/consents')
+      .then((records) => {
+        if (active) {
+          setAiChatConsent(records.some((record) => record.purpose === 'ai_chat' && record.granted))
+          setPrescriptionConsent(records.some((record) => record.purpose === 'prescription_scan' && record.granted))
+          setReminderConsent(records.some((record) => record.purpose === 'medication_reminders' && record.granted))
+          setReportConsent(records.some((record) => record.purpose === 'medical_reports' && record.granted))
+          setInteractionConsent(records.some((record) => record.purpose === 'interaction_checker' && record.granted))
+          setAiChatConsentSubject(account.uid)
+          setPrescriptionConsentSubject(account.uid)
+          setReminderConsentSubject(account.uid)
+          setReportConsentSubject(account.uid)
+          setInteractionConsentSubject(account.uid)
+        }
+      })
+      .catch((cause) => {
+        if (active) setAiChatError(cause instanceof Error ? cause.message : 'AI consent settings could not be loaded.')
+      })
+    return () => { active = false }
+  }, [account])
+
+  useEffect(() => {
+    if (!account || !aiChatConsent || aiChatConsentSubject !== account.uid || !featureFlags?.ai_chat || !featureFlags?.claude_catalog_match) return
+    let active = true
+    apiRequest('/api/customer/ai-history')
+      .then((history) => {
+        if (!active) return
+        setAiChatMessages(history.map((item) => ({
+          id: `history-${item.id}`,
+          reply: item.reply,
+          why: item.why,
+          products: [],
+          emergency: item.emergency_stop,
+          history: true,
+        })))
+      })
+      .catch((cause) => {
+        if (active) setAiChatError(cause instanceof Error ? cause.message : 'AI history could not be loaded.')
+      })
+    return () => { active = false }
+  }, [account, aiChatConsent, aiChatConsentSubject, featureFlags])
+
+  useEffect(() => {
+    if (account) return
+    setPrescriptionConsent(false)
+    setPrescriptionConsentSubject('')
+    setPrescriptionResult(null)
+    setPrescriptionImage('')
+    setActivePrescriptionScanId(null)
+    setReminderConsent(false)
+    setReminderConsentSubject('')
+    setReminders([])
+    setSmartRefills([])
+    setReportConsent(false)
+    setReportConsentSubject('')
+    setReportCapture(null)
+    setMedicalReports([])
+    setInteractionConsent(false)
+    setInteractionConsentSubject('')
+    setInteractionIds([])
+    setInteractionResult(null)
+    setReportConsent(false)
+    setReportConsentSubject('')
+    setReportFile('')
+    setReportCapture(null)
+    setMedicalReports([])
+    setInteractionConsent(false)
+    setInteractionConsentSubject('')
+  }, [account])
+
+  useEffect(() => {
+    if (!account || !reminderConsent || reminderConsentSubject !== account.uid || !featureFlags?.medication_reminders) return
+    let active = true
+    Promise.all([
+      apiRequest('/api/customer/reminders'),
+      apiRequest('/api/customer/refills'),
+    ]).then(([reminderResult, refillResult]) => {
+      if (active) {
+        setReminders(reminderResult.reminders)
+        setSmartRefills(refillResult.refills)
+      }
+    }).catch((cause) => {
+      if (active) setError(cause instanceof Error ? cause.message : 'Dose reminders could not be loaded.')
+    })
+    return () => { active = false }
+  }, [account, reminderConsent, reminderConsentSubject, featureFlags])
+
+  useEffect(() => {
+    if (!account || !reportConsent || reportConsentSubject !== account.uid || !featureFlags?.medical_reports) return
+    let active = true
+    apiRequest('/api/medical-reports')
+      .then((reports) => { if (active) setMedicalReports(reports) })
+      .catch((cause) => { if (active) setError(cause instanceof Error ? cause.message : 'Reports could not be loaded.') })
+    return () => { active = false }
+  }, [account, reportConsent, reportConsentSubject, featureFlags])
+
+  useEffect(() => {
+    if (!featureFlags?.symptom_check) return
+    let active = true
+    apiRequest('/api/symptom-check/config')
+      .then((result) => { if (active) setSymptomQuestions(result.questions) })
+      .catch((cause) => { if (active) setError(cause instanceof Error ? cause.message : 'Symptom check could not be loaded.') })
+    return () => { active = false }
+  }, [featureFlags])
 
   async function refreshCustomerOrders(automatic = false) {
     if (orderRefreshController.current || (automatic && Date.now() - orderRefreshLastAt.current < 10_000)) return
@@ -769,14 +943,24 @@ export function CustomerStorefront() {
       setError('Select this pharmacy before adding a medicine. Your cart contains items from only one pharmacy at a time.')
       return
     }
+    if (prescriptionResult?.scan_id && storeId !== prescriptionStore) {
+      setError('This prescription is attached to the pharmacy selected for the upload. Delete the scan to choose another pharmacy.')
+      return
+    }
+    if (prescriptionResult?.scan_id) setActivePrescriptionScanId(prescriptionResult.scan_id)
     setCartStore(storeId)
     setCart((current) => ({ ...current, [medicineId]: (current[medicineId] || 0) + 1 }))
   }
 
   function chooseStore(storeId) {
+    if (prescriptionResult?.scan_id && storeId !== prescriptionStore) {
+      setError('Delete the current prescription scan before switching pharmacies.')
+      return
+    }
     if (cartStore && cartStore !== storeId && Object.keys(cart).length) {
       if (!window.confirm('Switch to this pharmacy? Your current cart will be cleared.')) return
       setCart({})
+      setActivePrescriptionScanId(null)
     }
     setCartStore(storeId)
     setSourcingStore(storeId)
@@ -784,11 +968,18 @@ export function CustomerStorefront() {
   }
 
   function openSourcingRequest(storeId, medicineName = query.trim()) {
+    if (prescriptionResult?.scan_id && storeId !== prescriptionStore) {
+      setError('Delete the current prescription scan before switching pharmacies.')
+      return
+    }
     const switchingStore = cartStore && cartStore !== storeId
     if (switchingStore && Object.keys(cart).length) {
       if (!window.confirm('Switch to this pharmacy? Your current cart will be cleared.')) return
     }
-    if (switchingStore) setCart({})
+    if (switchingStore) {
+      setCart({})
+      setActivePrescriptionScanId(null)
+    }
     setCartStore(storeId)
     setSourcingStore(storeId)
     setQuery(medicineName)
@@ -818,9 +1009,14 @@ export function CustomerStorefront() {
           delivery_address: form.get('address'),
           privacy_notice_accepted: form.get('privacy_notice') === 'on',
           items: Object.entries(cart).map(([medicine_id, quantity]) => ({ medicine_id: Number(medicine_id), quantity })),
+          prescription_scan_id: activePrescriptionScanId || undefined,
         },
       })
       setCart({})
+      setActivePrescriptionScanId(null)
+      setPrescriptionResult(null)
+      setPrescriptionImage('')
+      setPrescriptionImageName('')
       const ownOrders = await apiRequest('/api/customer/orders')
       setOrders(ownOrders)
       setMessage(`${result.message} Store email notification: ${result.notification_status}.`)
@@ -850,6 +1046,513 @@ export function CustomerStorefront() {
     }
   }
 
+  async function runConciergeAgent(event) {
+    event.preventDefault()
+    if (!account || !agentMessage.trim()) return
+    setAgentBusy(true)
+    setError('')
+    try {
+      const result = await apiRequest('/api/agent/runs', {
+        method: 'POST',
+        body: { session_id: `customer-${account.uid}`, message: agentMessage.trim() },
+      })
+      setAgentResult(result)
+      setAgentWorkflow(null)
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Agent could not start.')
+    } finally {
+      setAgentBusy(false)
+    }
+  }
+
+  async function createConciergePlan() {
+    if (!agentResult || agentResult.status === 'awaiting_human') return
+    setAgentBusy(true)
+    setError('')
+    try {
+      const result = await apiRequest('/api/agent/workflows', {
+        method: 'POST',
+        body: {
+          session_id: `customer-${account.uid}`,
+          estimated_total: 0,
+          steps: [
+            { number: 1, title: 'Check catalog availability', tool: 'catalog_inventory.search', tier: 1, status: 'Done' },
+            { number: 2, title: 'Review allergy and interaction safety', tool: 'patient_profile.get_consent_scoped_profile', tier: 1, status: 'Next' },
+            { number: 3, title: 'Approve and create order request', tool: 'orders.create_request', tier: 2, status: 'Needs approval' },
+          ],
+        },
+      })
+      setAgentWorkflow(result)
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'A plan could not be prepared.')
+    } finally {
+      setAgentBusy(false)
+    }
+  }
+
+  async function approveConciergePlan() {
+    if (!agentWorkflow) return
+    setAgentBusy(true)
+    setError('')
+    try {
+      const result = await apiRequest(`/api/agent/workflows/${agentWorkflow.workflow_id}/approve`, {
+        method: 'POST',
+        body: { approve: true },
+      })
+      setAgentWorkflow((current) => current ? { ...current, status: result.status } : current)
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'The plan could not be approved.')
+    } finally {
+      setAgentBusy(false)
+    }
+  }
+
+  async function saveInteractionConsent(granted) {
+    if (!account) {
+      setError('Sign in before using the interaction checker.')
+      document.getElementById('customer-account')?.scrollIntoView({ behavior: 'smooth' })
+      return
+    }
+    setInteractionConsentBusy(true)
+    setError('')
+    try {
+      await apiRequest('/api/customer/consents', {
+        method: 'PUT',
+        body: { purpose: 'interaction_checker', granted, notice_version: '2026-12-10-v1' },
+      })
+      setInteractionConsent(granted)
+      setInteractionConsentSubject(account.uid)
+      if (!granted) setInteractionResult(null)
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Interaction consent could not be updated.')
+    } finally {
+      setInteractionConsentBusy(false)
+    }
+  }
+
+  async function runInteractionCheck() {
+    if (!interactionStore || interactionIds.length < 2) {
+      setError('Choose at least two medicines.')
+      return
+    }
+    setBusy(true)
+    setError('')
+    try {
+      setInteractionResult(await apiRequest('/api/interaction-check', {
+        method: 'POST',
+        body: { store_id: interactionStore, medicine_ids: interactionIds },
+      }))
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Interaction check could not be completed.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function chooseSymptomOption(questionId, answer) {
+    const nextAnswers = { ...symptomAnswers, [questionId]: answer }
+    setSymptomAnswers(nextAnswers)
+    if (symptomStep < symptomQuestions.length - 1) {
+      setSymptomStep((step) => step + 1)
+      return
+    }
+    try {
+      const result = await apiRequest('/api/symptom-check', {
+        method: 'POST',
+        body: { text: Object.values(nextAnswers).join(' '), answers: nextAnswers },
+      })
+      setSymptomResult(result)
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Symptom check could not be completed.')
+    }
+  }
+
+  async function saveReportConsent(granted) {
+    if (!account) {
+      setError('Sign in before uploading a medical report.')
+      document.getElementById('customer-account')?.scrollIntoView({ behavior: 'smooth' })
+      return
+    }
+    setReportConsentBusy(true)
+    setError('')
+    try {
+      await apiRequest('/api/customer/consents', {
+        method: 'PUT',
+        body: { purpose: 'medical_reports', granted, notice_version: '2026-12-09-v1' },
+      })
+      setReportConsent(granted)
+      setReportConsentSubject(account.uid)
+      if (!granted) {
+        setReportFile('')
+        setReportFileName('')
+        setReportCapture(null)
+        setMedicalReports([])
+      }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Report consent could not be updated.')
+    } finally {
+      setReportConsentBusy(false)
+    }
+  }
+
+  function chooseReportFile(event) {
+    const file = event.currentTarget.files?.[0]
+    event.currentTarget.value = ''
+    if (!file) return
+    if (!['image/png', 'image/jpeg', 'image/webp', 'application/pdf'].includes(file.type) || file.size > 8_000_000) {
+      setError('Choose a PNG, JPEG, WebP, or PDF report smaller than 8 MB.')
+      return
+    }
+    const reader = new FileReader()
+    reader.onload = () => {
+      if (typeof reader.result !== 'string') {
+        setError('Could not read the selected report.')
+        return
+      }
+      setReportFile(reader.result)
+      setReportFileName(file.name)
+      setReportCapture(null)
+      setError('')
+    }
+    reader.onerror = () => setError('Could not read the selected report.')
+    reader.readAsDataURL(file)
+  }
+
+  async function captureReport(event) {
+    event.preventDefault()
+    if (!account || !reportConsentActive || !reportFile) return
+    setReportBusy(true)
+    setError('')
+    try {
+      const result = await apiRequest('/api/medical-reports/capture', {
+        method: 'POST',
+        body: { file_data: reportFile, consent_notice_version: '2026-12-09-v1' },
+      })
+      if (result.error === 'not_a_medical_report') {
+        setReportCapture(null)
+        setError('This image was not identified as a medical report. Ask a pharmacist for help.')
+        return
+      }
+      setReportCapture(result)
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'The report could not be read.')
+    } finally {
+      setReportBusy(false)
+    }
+  }
+
+  async function confirmReport(event) {
+    event.preventDefault()
+    if (!reportCapture || !reportFile) return
+    setReportBusy(true)
+    setError('')
+    const tests = reportCapture.sections.flatMap((section) =>
+      section.tests.map((test) => ({
+        section_name: section.name,
+        name: test.name,
+        value: test.value,
+        unit: test.unit,
+        reference_range: test.reference_range,
+        confidence: test.confidence,
+      })),
+    )
+    if (!tests.length) {
+      setError('No confirmed test values are available to save.')
+      setReportBusy(false)
+      return
+    }
+    try {
+      const form = new FormData(event.currentTarget)
+      const result = await apiRequest('/api/medical-reports/confirm', {
+        method: 'POST',
+        body: {
+          file_data: reportFile,
+          report_date: form.get('report_date') || reportCapture.report_date,
+          lab_name: form.get('lab_name') || reportCapture.lab_name,
+          report_type: form.get('report_type') || reportCapture.report_type,
+          patient_name: form.get('patient_name') || reportCapture.patient_name,
+          consent_confirmed: true,
+          tests,
+        },
+      })
+      setReportCapture(null)
+      setReportFile('')
+      setReportFileName('')
+      setMedicalReports(await apiRequest('/api/medical-reports'))
+      setMessage(`Report #${result.report_id} was saved and explained after your confirmation.`)
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Report could not be saved.')
+    } finally {
+      setReportBusy(false)
+    }
+  }
+
+  async function saveReminderConsent(granted) {
+    if (!account) {
+      setError('Sign in before using dose reminders.')
+      document.getElementById('customer-account')?.scrollIntoView({ behavior: 'smooth' })
+      return
+    }
+    setReminderConsentBusy(true)
+    setError('')
+    try {
+      await apiRequest('/api/customer/consents', {
+        method: 'PUT',
+        body: { purpose: 'medication_reminders', granted, notice_version: '2026-12-08-v1' },
+      })
+      setReminderConsent(granted)
+      setReminderConsentSubject(account.uid)
+      if (!granted) {
+        setReminders([])
+        setSmartRefills([])
+      }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Reminder consent could not be updated.')
+    } finally {
+      setReminderConsentBusy(false)
+    }
+  }
+
+  async function createReminder(event) {
+    event.preventDefault()
+    if (!account || !reminderConsentActive || !cartStore) {
+      setError('Sign in, give reminder consent, and choose a pharmacy and medicine.')
+      return
+    }
+    const form = new FormData(event.currentTarget)
+    const medicineId = Number(form.get('medicine_id'))
+    setBusy(true)
+    setError('')
+    try {
+      await apiRequest('/api/customer/reminders', {
+        method: 'POST',
+        body: {
+          store_id: cartStore,
+          medicine_id: medicineId,
+          period: form.get('period'),
+          scheduled_time: form.get('scheduled_time'),
+          quantity_remaining: Number(form.get('quantity_remaining')),
+        },
+      })
+      const [reminderResult, refillResult] = await Promise.all([
+        apiRequest('/api/customer/reminders'),
+        apiRequest('/api/customer/refills'),
+      ])
+      setReminders(reminderResult.reminders)
+      setSmartRefills(refillResult.refills)
+      setMessage('Reminder saved. This is for tracking only; follow the product label and pharmacist guidance.')
+      event.currentTarget.reset()
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Reminder could not be saved.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function markTaken(reminderId) {
+    setBusy(true)
+    setError('')
+    try {
+      await apiRequest(`/api/customer/reminders/${reminderId}/taken`, {
+        method: 'POST',
+        body: { taken: true },
+      })
+      const [reminderResult, refillResult] = await Promise.all([
+        apiRequest('/api/customer/reminders'),
+        apiRequest('/api/customer/refills'),
+      ])
+      setReminders(reminderResult.reminders)
+      setSmartRefills(refillResult.refills)
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Dose could not be marked.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function saveAIChatConsent(granted) {
+    if (!account) {
+      setAiChatError('Sign in with a verified customer account before enabling AI catalog search.')
+      document.getElementById('customer-account')?.scrollIntoView({ behavior: 'smooth' })
+      return
+    }
+    setAiChatConsentBusy(true)
+    setAiChatError('')
+    try {
+      await apiRequest('/api/customer/consents', {
+        method: 'PUT',
+        body: { purpose: 'ai_chat', granted, notice_version: '2026-12-06-v1' },
+      })
+      setAiChatConsent(granted)
+      setAiChatConsentSubject(account.uid)
+      if (!granted) setAiChatMessages([])
+    } catch (cause) {
+      setAiChatError(cause instanceof Error ? cause.message : 'AI consent could not be updated.')
+    } finally {
+      setAiChatConsentBusy(false)
+    }
+  }
+
+  async function savePrescriptionConsent(granted) {
+    if (!account) {
+      setError('Sign in with a verified customer account before uploading a prescription.')
+      document.getElementById('customer-account')?.scrollIntoView({ behavior: 'smooth' })
+      return
+    }
+    setPrescriptionConsentBusy(true)
+    setError('')
+    try {
+      await apiRequest('/api/customer/consents', {
+        method: 'PUT',
+        body: { purpose: 'prescription_scan', granted, notice_version: '2026-12-07-v1' },
+      })
+      setPrescriptionConsent(granted)
+      setPrescriptionConsentSubject(account.uid)
+      if (!granted) {
+        setPrescriptionResult(null)
+        setPrescriptionImage('')
+        setPrescriptionImageName('')
+        setActivePrescriptionScanId(null)
+        if (activePrescriptionScanId) setCart({})
+      }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Prescription consent could not be updated.')
+    } finally {
+      setPrescriptionConsentBusy(false)
+    }
+  }
+
+  function choosePrescriptionPhoto(event) {
+    const file = event.currentTarget.files?.[0]
+    event.currentTarget.value = ''
+    if (!file) return
+    if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type) || file.size > 2_000_000) {
+      setError('Choose a PNG, JPEG, or WebP prescription photo smaller than 2 MB.')
+      return
+    }
+    const reader = new FileReader()
+    reader.onload = () => {
+      if (typeof reader.result !== 'string') {
+        setError('Could not read the selected prescription photo.')
+        return
+      }
+      setPrescriptionImage(reader.result)
+      setPrescriptionImageName(file.name)
+      setPrescriptionResult(null)
+      setError('')
+    }
+    reader.onerror = () => setError('Could not read the selected prescription photo.')
+    reader.readAsDataURL(file)
+  }
+
+  async function submitPrescriptionScan(event) {
+    event.preventDefault()
+    const selectedPrescriptionStore = prescriptionStore || cartStore || catalog[0]?.id || ''
+    if (!account || !prescriptionConsentActive || !prescriptionImage || !selectedPrescriptionStore) {
+      setError('Sign in, choose a pharmacy, provide consent, and attach a photo before uploading.')
+      return
+    }
+    if (cartStore && cartStore !== selectedPrescriptionStore && Object.keys(cart).length) {
+      if (!window.confirm('Switch to the selected pharmacy? Your current request cart will be cleared.')) return
+      setCart({})
+    }
+    setCartStore(selectedPrescriptionStore)
+    setPrescriptionStore(selectedPrescriptionStore)
+    setPrescriptionScanBusy(true)
+    setError('')
+    try {
+      const result = await apiRequest('/api/ai/scan-prescription', {
+        method: 'POST',
+        body: { store_id: selectedPrescriptionStore, image_data: prescriptionImage },
+      })
+      setPrescriptionResult(result)
+      setMessage('The photo is encrypted and saved for pharmacist review. No AI transcription was performed.')
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Prescription upload is unavailable. Try again or ask a pharmacist.')
+    } finally {
+      setPrescriptionScanBusy(false)
+    }
+  }
+
+  async function deletePrescriptionScan() {
+    const scanId = prescriptionResult?.scan_id
+    if (!scanId) return
+    setPrescriptionScanBusy(true)
+    setError('')
+    try {
+      await apiRequest(`/api/customer/prescription-scans/${scanId}`, { method: 'DELETE' })
+      if (activePrescriptionScanId === scanId) {
+        setCart({})
+        setActivePrescriptionScanId(null)
+      }
+      setPrescriptionResult(null)
+      setPrescriptionImage('')
+      setPrescriptionImageName('')
+      setMessage('The unsubmitted prescription scan was deleted.')
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Prescription scan could not be deleted.')
+    } finally {
+      setPrescriptionScanBusy(false)
+    }
+  }
+
+  async function sendAIChat(event) {
+    event.preventDefault()
+    const body = aiChatDraft.trim()
+    if (!body || aiChatBusy) return
+    if (!account || !aiChatConsentActive || !featureFlags?.ai_chat || !featureFlags?.claude_catalog_match || !selectedAIChatStore) {
+      setAiChatError('AI catalog search requires a verified customer account, explicit consent, and an enabled feature.')
+      return
+    }
+    if (/\b(chest pain|trouble breathing|sudden weakness|severe bleeding)\b/i.test(body)) {
+      setAiChatMessages((current) => [...current, {
+        id: `${Date.now()}-emergency`,
+        reply: 'Call emergency services now',
+        why: 'Emergency words stop this assistant.',
+        products: [],
+        emergency: true,
+      }])
+      setAiChatDraft('')
+      setAiChatError('')
+      return
+    }
+
+    setAiChatBusy(true)
+    setAiChatError('')
+    try {
+      const result = await apiRequest('/api/ai/chat', {
+        method: 'POST',
+        body: { store_id: selectedAIChatStore, message: body },
+      })
+      setAiChatMessages((current) => [...current, {
+        id: `${Date.now()}-${current.length}`,
+        question: body,
+        reply: result.reply,
+        why: result.why,
+        products: result.products,
+        emergency: result.emergency_stop,
+      }])
+      setAiChatDraft('')
+    } catch (cause) {
+      setAiChatError(cause instanceof Error ? cause.message : 'AI catalog search is unavailable. Try the regular search or contact the pharmacy.')
+    } finally {
+      setAiChatBusy(false)
+    }
+  }
+
+  function reorderLatestRequest() {
+    const latestOrder = orders[0]
+    const itemName = latestOrder?.sourcing_medicine_name || latestOrder?.items?.[0]?.name
+    if (!itemName) {
+      setMessage('There is no previous item to search for yet.')
+      return
+    }
+    setQuery(itemName)
+    setMessage('Previous item added to search. Check current availability and choose a pharmacy before requesting it again.')
+    searchInputRef.current?.focus()
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
+
   async function customerSignOut() {
     try {
       if (isDevAuthUser(account)) clearDevAuthSession()
@@ -857,6 +1560,13 @@ export function CustomerStorefront() {
       setAccount(null)
       setOrders([])
       setAiAssist(false)
+      setAiChatConsent(false)
+      setAiChatConsentSubject('')
+      setAiChatMessages([])
+      setReminderConsent(false)
+      setReminderConsentSubject('')
+      setReminders([])
+      setSmartRefills([])
       setMessage('You are signed out.')
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not sign out.')
@@ -893,7 +1603,24 @@ export function CustomerStorefront() {
   const activeSuggestionFailure = suggestionFailure?.key === activeSuggestionKey ? suggestionFailure.message : ''
   const customerName = account?.displayName?.trim()
     || orders.find((order) => order.customer_name?.trim())?.customer_name?.trim()
-    || (isDevAuthUser(account) ? 'Riya Sharma' : 'Customer')
+    || (isDevAuthUser(account) ? 'Venkat' : 'Customer')
+  const aiChatEnabled = Boolean(featureFlags?.ai_chat && featureFlags?.claude_catalog_match)
+  const aiChatConsentActive = Boolean(account && aiChatConsent && aiChatConsentSubject === account.uid)
+  const prescriptionConsentActive = Boolean(account && prescriptionConsent && prescriptionConsentSubject === account.uid)
+  const prescriptionScanEnabled = Boolean(featureFlags?.prescription_scan)
+  const reminderConsentActive = Boolean(account && reminderConsent && reminderConsentSubject === account.uid)
+  const reminderEnabled = Boolean(featureFlags?.medication_reminders)
+  const reportConsentActive = Boolean(account && reportConsent && reportConsentSubject === account.uid)
+  const reportEnabled = Boolean(featureFlags?.medical_reports)
+  const interactionConsentActive = Boolean(account && interactionConsent && interactionConsentSubject === account.uid)
+  const interactionEnabled = Boolean(featureFlags?.interaction_checker)
+  const symptomEnabled = Boolean(featureFlags?.symptom_check)
+  const selectedAIChatStore = catalog.some((store) => store.id === aiChatStore)
+    ? aiChatStore
+    : catalog[0]?.id || ''
+  const latestOrder = orders[0]
+  const latestOrderItem = latestOrder?.sourcing_medicine_name || latestOrder?.items?.[0]?.name || ''
+  const greeting = account ? 'Welcome back' : 'Welcome'
   const storefrontClassName = `storefront-page palette-${palette} ${theme === 'dark' ? 'storefront-theme-dark' : ''}`
   const switchTheme = () => setTheme((current) => current === 'light' ? 'dark' : 'light')
   const choosePalette = (value) => {
@@ -954,21 +1681,31 @@ export function CustomerStorefront() {
           onTogglePalette={() => setPaletteOpen((open) => !open)}
           onChoosePalette={choosePalette}
         />
-        {account && <><span className="storefront-customer-name">{customerName}</span><button type="button" className="storefront-button secondary storefront-sign-out" onClick={customerSignOut}>Sign out</button></>}
+        {account && <><span className="storefront-customer-name" id="customer-profile">{customerName}</span><button type="button" className="storefront-button secondary storefront-sign-out" onClick={customerSignOut}>Sign out</button></>}
         {!account && <a className="storefront-button secondary storefront-customer-signin" href="#customer-account">Customer sign in</a>}
       </div>
     </header>
     {(catalog.some(isDemoStore) || isDevAuthUser(account)) && <div className="storefront-demo-banner" role="note">
       LOCAL DEMO DATA · Pharmacy listings, stock, and prices are synthetic. Do not rely on them for real orders or contact the sample pharmacy.
     </div>}
-    <section className="storefront-hero">
+    <section className="storefront-hero storefront-home-hero" id="storefront-home">
       <p className="storefront-eyebrow">CUSTOMER STORE DIRECTORY</p>
-      <h1>Find a listed medicine.<br /><em>Ask your local pharmacy.</em></h1>
+      <h1>{greeting}{account ? `, ${customerName}` : ''}.<br /><em>How can we help?</em></h1>
+      <p>Search medicine listings in {locationLabel}, then confirm stock, strength, and price directly with the pharmacy.</p>
       <form className="storefront-search" onSubmit={search}>
-        <input id="medicine-search-input" list="medicine-search-suggestions" aria-label="Medicine name" autoComplete="off" placeholder={devAuthEnabled && catalog.some(isDemoStore) ? 'Try DEMO - Paracetamol 500 mg' : 'Search a listed medicine'} value={query} disabled={busy} onChange={(event) => { setQuery(event.target.value); if (event.target.value.trim() !== catalogQuery) clearMedicineResults() }} required />
-        <datalist id="medicine-search-suggestions">{activeSuggestions.map((name) => <option key={name} value={name} />)}</datalist>
+        <div className="storefront-search-input-wrap">
+          <input ref={searchInputRef} id="medicine-search-input" list="medicine-search-suggestions" aria-label="Ask AI or search medicines" autoComplete="off" placeholder={devAuthEnabled && catalog.some(isDemoStore) ? 'Ask AI or search medicines' : 'Ask AI or search medicines'} value={query} disabled={busy} onChange={(event) => { setQuery(event.target.value); if (event.target.value.trim() !== catalogQuery) clearMedicineResults() }} required />
+          <datalist id="medicine-search-suggestions">{activeSuggestions.map((name) => <option key={name} value={name} />)}</datalist>
+          <button type="button" className="storefront-voice-button" disabled title="Voice input is not enabled. Search by typing instead." aria-label="Voice search not enabled">Voice · off</button>
+        </div>
         <button className="storefront-button storefront-search-submit" disabled={busy || !locationSelected}>{busy ? 'Searching…' : nearbyMode ? 'Search within 25 km' : 'Search pharmacies in this area'}</button>
       </form>
+      <nav className="storefront-quick-chips" aria-label="Quick actions">
+        <button type="button" onClick={() => searchInputRef.current?.focus()}>Search medicines</button>
+        <button type="button" onClick={() => { document.getElementById('ai-assistant')?.scrollIntoView({ behavior: 'smooth' }); aiChatInputRef.current?.focus() }}>Ask AI about listed products</button>
+        <a href={account ? '#customer-orders' : '#customer-account'}>View my requests</a>
+        <button type="button" onClick={() => { setChatStore(catalog[0]?.id || ''); setChatOpen(true) }}>Talk to a pharmacist</button>
+      </nav>
       {activeCorrection && activeCorrection.toLocaleLowerCase() !== query.trim().toLocaleLowerCase() && <p className="storefront-medicine-correction" role="status">Possible spelling correction from local pharmacy listings: <button type="button" onClick={() => { setQuery(activeCorrection); setSuggestionFailure(null) }}>Use “{activeCorrection}”</button>. Confirm the medicine and strength with the pharmacy.</p>}
       {activeSuggestionFailure && <p className="storefront-suggestion-error" role="status">{activeSuggestionFailure}</p>}
       <details className="storefront-privacy-details">
@@ -977,7 +1714,253 @@ export function CustomerStorefront() {
         <p>When you submit an order or sourcing request, your name, contact details, delivery address, requested items, and any screenshot are stored with that request and shared with the pharmacy you selected so it can respond. Chat messages are also saved in the selected pharmacy conversation. Do not include symptoms, diagnoses, or unrelated health records.</p>
         <p>Search results and stock are supplied by participating pharmacies and can be out of date. Prescription medicines require pharmacist review. This service does not diagnose, recommend treatment, confirm an order, or arrange delivery or payment.</p>
       </details>
-      <label className="storefront-ai-consent"><input type="checkbox" checked={aiAssist} onChange={(event) => setAiAssist(event.target.checked)} disabled={busy} /><span><strong>Optional AI medicine matching</strong> — if enabled, your medicine search or chat text and up to 250 public medicine names may be processed by Google Cloud Vertex AI in the configured region to match typos and synonyms. This feature requires a verified customer sign-in and may incur Google Cloud charges for the store. Do not enter symptoms, diagnoses, or personal details. AI only matches local catalog items or classifies store-support intent for fixed replies; it does not recommend medicines or provide medical advice. {!account && <em>Your opt-in will only be used after you sign in with a verified customer account.</em>}</span></label>
+      <label className="storefront-ai-consent"><input type="checkbox" checked={aiAssist} onChange={(event) => setAiAssist(event.target.checked)} disabled={busy} /><span><strong>Optional AI medicine matching</strong> — exact local matches stay on this server. If no exact listing is found, only product-name words that match or closely resemble public listings and up to 40 listing names may be sent to Vertex AI for a second check; unmatched text is not sent. The medicine name itself can reveal health information, so do not enter symptoms or personal details. AI only matches a listed name, brand, or generic name, including obvious spelling errors. It never uses synonyms to suggest another product or gives medical advice. Store-support questions use fixed replies and are not sent to AI; a possible medicine name in chat follows the same opt-in matching process. This requires a verified customer sign-in and may incur Google Cloud charges. {!account && <em>Your opt-in will only be used after you sign in with a verified customer account.</em>}</span></label>
+    </section>
+    <section className="storefront-home-grid" aria-label="Customer shortcuts">
+      <article className="storefront-home-card storefront-reorder-card">
+        <p className="storefront-eyebrow">REORDER SOON</p>
+        <h2>{latestOrderItem ? latestOrderItem : 'Your previous requests will appear here'}</h2>
+        <p>{latestOrder ? `Last requested from ${latestOrder.store_name}. Check current availability before ordering again.` : account ? 'No previous order requests found.' : 'Sign in to see items from your order history.'}</p>
+        {latestOrderItem && <button type="button" className="storefront-button secondary" onClick={reorderLatestRequest}>Search for this item</button>}
+      </article>
+      <button type="button" className="storefront-home-card storefront-feature-card" disabled={!prescriptionScanEnabled} aria-describedby="scan-feature-status" onClick={() => {
+        setPrescriptionStore(cartStore || catalog[0]?.id || '')
+        document.getElementById('prescription-scan')?.scrollIntoView({ behavior: 'smooth' })
+      }}>
+        <span className="storefront-feature-icon" aria-hidden="true">＋</span>
+        <strong>Scan your prescription</strong>
+        <span id="scan-feature-status" className={`storefront-feature-status ${prescriptionScanEnabled ? 'status-in-range' : ''}`}>{prescriptionScanEnabled ? 'Available' : 'Not enabled yet'}</span>
+      </button>
+      <button type="button" className="storefront-home-card storefront-feature-card" disabled={!reminderEnabled} aria-describedby="refill-feature-status" onClick={() => document.getElementById('dose-reminders')?.scrollIntoView({ behavior: 'smooth' })}>
+        <span className="storefront-feature-icon" aria-hidden="true">↻</span>
+        <strong>Smart refills</strong>
+        <span id="refill-feature-status" className={`storefront-feature-status ${reminderEnabled ? 'status-in-range' : ''}`}>{reminderEnabled ? 'Available' : 'Not enabled yet'}</span>
+      </button>
+      <button type="button" className="storefront-home-card storefront-feature-card" disabled={!interactionEnabled} aria-describedby="interaction-feature-status" onClick={() => document.getElementById('interaction-checker')?.scrollIntoView({ behavior: 'smooth' })}>
+        <span className="storefront-feature-icon" aria-hidden="true">⌁</span>
+        <strong>Interaction check</strong>
+        <span id="interaction-feature-status" className={`storefront-feature-status ${interactionEnabled ? 'status-in-range' : ''}`}>{interactionEnabled ? 'Available' : 'Not enabled yet'}</span>
+      </button>
+      <button type="button" className="storefront-home-card storefront-feature-card storefront-pharmacist-card" onClick={() => { setChatStore(catalog[0]?.id || ''); setChatOpen(true) }}>
+        <span className="storefront-feature-icon" aria-hidden="true">?</span>
+        <strong>Ask a pharmacist</strong>
+        <span className="storefront-feature-status status-in-range">Available through store chat</span>
+      </button>
+    </section>
+    {prescriptionScanEnabled && <section className="storefront-prescription-scan" id="prescription-scan" aria-labelledby="prescription-scan-title">
+      <div><p className="storefront-eyebrow">PRESCRIPTION PHOTO · PHARMACIST REVIEW</p><h2 id="prescription-scan-title">Upload a prescription photo</h2><p>The encrypted photo is shared only with your selected pharmacy for human review. Add requested medicines separately from that pharmacy’s catalog; the pharmacist checks the items against the photo.</p></div>
+      {account ? <label className="storefront-ai-chat-consent">
+        <input type="checkbox" checked={prescriptionConsentActive} onChange={(event) => void savePrescriptionConsent(event.target.checked)} disabled={prescriptionConsentBusy || prescriptionScanBusy} />
+        <span><strong>Required consent before upload</strong> — I agree to store this prescription photo encrypted and share it with the selected pharmacy for human review. No AI model receives or transcribes this image. The original is removed after review or within 30 days while pending. Do not upload another person’s prescription without their permission.</span>
+      </label> : <p className="storefront-chat-widget-note">Sign in with a verified customer account before giving consent or uploading a prescription.</p>}
+      <form className="storefront-prescription-scan-form" onSubmit={(event) => void submitPrescriptionScan(event)}>
+        <label>Choose pharmacy
+          <select value={prescriptionStore || cartStore || catalog[0]?.id || ''} onChange={(event) => setPrescriptionStore(event.target.value)} required disabled={!catalog.length || prescriptionScanBusy}>
+            {catalog.map((store) => <option key={store.id} value={store.id}>{store.name}</option>)}
+          </select>
+        </label>
+        <label>Prescription photo
+          <input type="file" accept="image/png,image/jpeg,image/webp" capture="environment" onChange={choosePrescriptionPhoto} disabled={!account || !prescriptionConsentActive || prescriptionScanBusy} />
+        </label>
+        {prescriptionImage && <div className="storefront-prescription-preview"><img src={prescriptionImage} alt={`Selected prescription photo: ${prescriptionImageName}`} /><span>{prescriptionImageName}</span></div>}
+        <button className="storefront-button" disabled={!account || !prescriptionConsentActive || !prescriptionImage || prescriptionScanBusy}>{prescriptionScanBusy ? 'Uploading…' : 'Upload for pharmacist review'}</button>
+      </form>
+      {prescriptionResult && <div className="storefront-prescription-results">
+        <h3>Photo uploaded for pharmacist review</h3>
+        <p><strong>Why am I seeing this?</strong> This encrypted photo is attached to your request so the pharmacy’s responsible pharmacist can review it. No medicine details were extracted by AI.</p>
+        <p>Now select products from this pharmacy’s catalog and add them to your request. The order will remain unconfirmed until a pharmacist reviews it.</p>
+        <button type="button" className="storefront-button secondary" onClick={() => { document.getElementById('store-results')?.scrollIntoView({ behavior: 'smooth' }); searchInputRef.current?.focus() }}>Browse this pharmacy’s catalog</button>
+        <button type="button" className="storefront-button secondary" onClick={() => void deletePrescriptionScan()} disabled={prescriptionScanBusy}>Delete unsubmitted photo</button>
+      </div>}
+      <div className="storefront-ai-chat-safety"><MedicalDisclaimer /><TalkToPharmacist onClick={() => { setChatStore(prescriptionStore || catalog[0]?.id || ''); setChatOpen(true) }} disabled={!catalog.length} /></div>
+    </section>}
+    {reminderEnabled && <section className="storefront-dose-reminders" id="dose-reminders" aria-labelledby="dose-reminders-title">
+      <div><p className="storefront-eyebrow">TODAY’S DOSES · SMART REFILLS</p><h2 id="dose-reminders-title">Dose reminders</h2><p>Use these reminders only to track the product label or instructions supplied by your pharmacist. No dose or treatment advice is generated here.</p></div>
+      {account ? <label className="storefront-ai-chat-consent">
+        <input type="checkbox" checked={reminderConsentActive} onChange={(event) => void saveReminderConsent(event.target.checked)} disabled={reminderConsentBusy || busy} />
+        <span><strong>Optional reminder consent</strong> — store reminder times, the selected catalog medicine, remaining quantity you enter, and taken marks for this account. Data is visible only to you and can be revoked.</span>
+      </label> : <p className="storefront-chat-widget-note">Sign in with a verified customer account before saving reminders.</p>}
+      {reminderConsentActive && <><form className="storefront-reminder-form" onSubmit={createReminder}>
+        <label>Medicine
+          <select name="medicine_id" required disabled={busy}>
+            <option value="">Choose a listed medicine</option>
+            {(catalog.find((store) => store.id === cartStore)?.medicines || catalog[0]?.medicines || []).map((medicine) => <option key={medicine.id} value={medicine.id}>{medicine.name}</option>)}
+          </select>
+        </label>
+        <label>Period<select name="period" required><option value="morning">Morning</option><option value="afternoon">Afternoon</option><option value="night">Night</option></select></label>
+        <label>Time<input name="scheduled_time" type="time" required /></label>
+        <label>Quantity currently available<input name="quantity_remaining" type="number" min="0" max="100000" defaultValue="0" required /></label>
+        <button className="storefront-button" disabled={busy}>{busy ? 'Saving…' : 'Add reminder'}</button>
+      </form>
+      <div className="storefront-dose-groups">
+        {['morning', 'afternoon', 'night'].map((period) => <article key={period}>
+          <h3>{period[0].toUpperCase() + period.slice(1)}</h3>
+          {reminders.filter((reminder) => reminder.period === period).map((reminder) => <div className="storefront-dose-row" key={reminder.id}>
+            <div><strong>{reminder.medicine_name}</strong><span>{reminder.scheduled_time}</span></div>
+            <span className={`storefront-feature-status ${reminder.status === 'Taken' ? 'status-in-range' : ''}`}>{reminder.status}</span>
+            {reminder.status !== 'Taken' && <button type="button" className="storefront-button secondary" disabled={busy} onClick={() => void markTaken(reminder.id)}>Mark taken</button>}
+          </div>)}
+          {!reminders.some((reminder) => reminder.period === period) && <p className="storefront-chat-widget-note">No doses scheduled.</p>}
+        </article>)}
+      </div>
+      {smartRefills.length > 0 && <div className="storefront-refill-list">
+        <h3>Refill estimates</h3>
+        {smartRefills.map((refill) => <article key={refill.medicine_id}>
+          <div><strong>{refill.medicine_name}</strong><span>{refill.runs_out_in_days} days estimated remaining</span></div>
+          <p><strong>Why am I seeing this?</strong> {refill.why}</p>
+          {refill.previous_order_id && <button type="button" className="storefront-button secondary" onClick={() => {
+            setQuery(refill.medicine_name)
+            searchInputRef.current?.focus()
+          }}>Search for reorder</button>}
+        </article>)}
+      </div>}</>}
+      <div className="storefront-ai-chat-safety"><MedicalDisclaimer /><TalkToPharmacist onClick={() => { setChatStore(catalog[0]?.id || ''); setChatOpen(true) }} disabled={!catalog.length} /></div>
+    </section>}
+    {interactionEnabled && <section className="storefront-interaction-checker" id="interaction-checker" aria-labelledby="interaction-checker-title">
+      <div><p className="storefront-eyebrow">MEDICINE INTERACTION CHECK</p><h2 id="interaction-checker-title">Check selected medicines</h2><p>Catalog autocomplete is limited to one pharmacy. This feature does not approve combinations unless a licensed interaction database is configured.</p></div>
+      {account ? <label className="storefront-ai-chat-consent">
+        <input type="checkbox" checked={interactionConsentActive} onChange={(event) => void saveInteractionConsent(event.target.checked)} disabled={interactionConsentBusy || busy} />
+        <span><strong>Optional interaction-check consent</strong> — selected catalog medicine IDs may be checked against the configured licensed database.</span>
+      </label> : <p className="storefront-chat-widget-note">Sign in before using the interaction checker.</p>}
+      {interactionConsentActive && <><label>Pharmacy
+        <select value={interactionStore || cartStore || catalog[0]?.id || ''} onChange={(event) => setInteractionStore(event.target.value)}>
+          {catalog.map((store) => <option key={store.id} value={store.id}>{store.name}</option>)}
+        </select>
+      </label>
+      <div className="storefront-interaction-chips">
+        {(catalog.find((store) => store.id === (interactionStore || cartStore || catalog[0]?.id))?.medicines || []).map((medicine) => <button type="button" key={medicine.id} className={interactionIds.includes(medicine.id) ? 'is-selected' : ''} aria-pressed={interactionIds.includes(medicine.id)} onClick={() => setInteractionIds((current) => current.includes(medicine.id) ? current.filter((id) => id !== medicine.id) : current.length < 10 ? [...current, medicine.id] : current)}>
+          {medicine.name}
+        </button>)}
+        {!catalog.length && <p className="storefront-chat-widget-note">Search and choose a pharmacy first.</p>}
+      </div>
+      <button type="button" className="storefront-button" disabled={busy || interactionIds.length < 2} onClick={() => void runInteractionCheck()}>{busy ? 'Checking…' : 'Check interactions'}</button>
+      {interactionResult && <div className="storefront-interaction-results">
+        <p><strong>Why am I seeing this?</strong> {interactionResult.why}</p>
+        {interactionResult.pairs.map((pair, index) => <article key={`${pair.left}-${pair.right}-${index}`}><strong>{pair.left} + {pair.right}</strong><span className="storefront-feature-status">{pair.status}</span><p>{pair.message}</p></article>)}
+      </div>}</>}
+      <div className="storefront-ai-chat-safety"><MedicalDisclaimer /><TalkToPharmacist onClick={() => { setChatStore(interactionStore || catalog[0]?.id || ''); setChatOpen(true) }} disabled={!catalog.length} /></div>
+    </section>}
+    {symptomEnabled && <section className="storefront-symptom-check" id="symptom-check" aria-labelledby="symptom-check-title">
+      <div className="storefront-emergency-fixed" role="alert">Emergency warning: if you have chest pain, trouble breathing, sudden weakness, or severe bleeding, call emergency services now.</div>
+      <p className="storefront-eyebrow">SYMPTOM CHECK · 5 QUESTIONS</p><h2 id="symptom-check-title">How are you feeling?</h2>
+      {symptomResult ? <div className="storefront-symptom-result" role="status"><strong>{symptomResult.reply}</strong>{symptomResult.emergency_stop && <button type="button" className="storefront-button danger" onClick={() => window.open('tel:112', '_self')}>Call emergency services now</button>}<button type="button" className="storefront-button secondary" onClick={() => { setSymptomResult(null); setSymptomStep(0); setSymptomAnswers({}) }}>Start again</button></div> : symptomQuestions.length ? <div className="storefront-symptom-question">
+        <div className="storefront-symptom-progress"><span style={{ width: `${((symptomStep + 1) / symptomQuestions.length) * 100}%` }} /></div>
+        <h3>{symptomQuestions[symptomStep]?.prompt}</h3>
+        <div className="storefront-symptom-options">{symptomQuestions[symptomStep]?.options.map((option) => <button type="button" key={option} onClick={() => void chooseSymptomOption(symptomQuestions[symptomStep].id, option)}>{option}</button>)}</div>
+      </div> : <p className="storefront-chat-widget-note">Loading the configured questions…</p>}
+      <div className="storefront-ai-chat-safety"><MedicalDisclaimer /><TalkToPharmacist onClick={() => { setChatStore(catalog[0]?.id || ''); setChatOpen(true) }} disabled={!catalog.length} /></div>
+    </section>}
+    {reportEnabled && <section className="storefront-medical-reports" id="medical-reports" aria-labelledby="medical-reports-title">
+      <div><p className="storefront-eyebrow">MEDICAL REPORTS · CHECK THEN CONFIRM</p><h2 id="medical-reports-title">My reports</h2><p>Capture a printed report, review transcription, and confirm it before anything is saved or explained.</p></div>
+      {account ? <label className="storefront-ai-chat-consent">
+        <input type="checkbox" checked={reportConsentActive} onChange={(event) => void saveReportConsent(event.target.checked)} disabled={reportConsentBusy || reportBusy} />
+        <span><strong>Required consent before report capture</strong> — use this only for reports you are authorized to upload. Originals are encrypted; unconfirmed captures are not saved.</span>
+      </label> : <p className="storefront-chat-widget-note">Sign in before uploading a medical report.</p>}
+      {reportConsentActive && <><form className="storefront-report-form" onSubmit={captureReport}>
+        <label>Report image or PDF<input type="file" accept="image/png,image/jpeg,image/webp,application/pdf" onChange={chooseReportFile} disabled={reportBusy} /></label>
+        {reportFile && <p>Selected: {reportFileName}</p>}
+        <button className="storefront-button" disabled={!reportFile || reportBusy}>{reportBusy ? 'Reading…' : 'Read report'}</button>
+      </form>
+      {reportCapture && <form className="storefront-report-confirm" onSubmit={confirmReport}>
+        <h3>Review before confirming</h3>
+        <p><strong>Why am I seeing this?</strong> The AI transcribed printed text only. Compare each value with the original report before confirmation.</p>
+        <label>Patient name<input name="patient_name" defaultValue={reportCapture.patient_name || ''} /></label>
+        <label>Report date<input name="report_date" defaultValue={reportCapture.report_date || ''} /></label>
+        <label>Lab name<input name="lab_name" defaultValue={reportCapture.lab_name || ''} /></label>
+        <label>Report type<input name="report_type" defaultValue={reportCapture.report_type || ''} /></label>
+        {reportCapture.sections.map((section, sectionIndex) => <section key={`${section.name || 'section'}-${sectionIndex}`}>
+          <h4>{section.name || 'Report values'}</h4>
+          {section.tests.map((test, testIndex) => <div className="storefront-report-test" key={`${test.name || 'test'}-${testIndex}`}>
+            <strong>{test.name || 'Unnamed test'}</strong>
+            <span>{test.value || 'Unclear'} {test.unit || ''}</span>
+            <span>Printed range: {test.reference_range || 'No data found'}</span>
+            <span className={`storefront-feature-status ${test.status === 'in_range' ? 'status-in-range' : ''}`}>{test.status ? test.status.replace('_', ' ') : 'Review'}</span>
+          </div>)}
+        </section>)}
+        <label className="storefront-consent"><input type="checkbox" required /><span>I reviewed the transcription and consent to encrypt and save it.</span></label>
+        <button className="storefront-button" disabled={reportBusy}>{reportBusy ? 'Saving…' : 'Confirm and create report'}</button>
+      </form>}
+      <div className="storefront-report-list">
+        {medicalReports.map((report) => <article key={report.id}>
+          <div><strong>{report.report_type || 'Medical report'}</strong><span>{report.lab_name || 'Lab not identified'} · {report.report_date || 'Date unclear'}</span></div>
+          <span className="storefront-feature-status status-in-range">{report.status}</span>
+          {report.summary && <p>{report.summary}</p>}
+        </article>)}
+        {!medicalReports.length && <p className="storefront-chat-widget-note">No saved reports yet.</p>}
+      </div></>}
+      <div className="storefront-ai-chat-safety"><MedicalDisclaimer /><TalkToPharmacist onClick={() => { setChatStore(catalog[0]?.id || ''); setChatOpen(true) }} disabled={!catalog.length} /></div>
+    </section>}
+    {featureFlags?.agent_platform && <section className="storefront-agent-platform" id="agent-platform" aria-labelledby="agent-platform-title">
+      <div><p className="storefront-eyebrow">AI CONCIERGE · APPROVAL REQUIRED</p><h2 id="agent-platform-title">Ask the pharmacy agent</h2><p>Tier 1 reads run automatically. Reversible actions pause for your tap. Sensitive actions require your approval and pharmacist approval.</p></div>
+      <form className="storefront-agent-form" onSubmit={runConciergeAgent}>
+        <input value={agentMessage} onChange={(event) => setAgentMessage(event.target.value)} maxLength="1000" placeholder="Example: Check stock and prepare a refill plan" disabled={!account || agentBusy} />
+        <button className="storefront-button" disabled={!account || !agentMessage.trim() || agentBusy}>{agentBusy ? 'Working…' : 'Ask agent'}</button>
+      </form>
+      {agentResult && <div className="storefront-agent-result" role="status">
+        <div><strong>{agentResult.reply}</strong><span>Route: {agentResult.route} · Confidence: {Math.round(agentResult.confidence * 100)}%</span></div>
+        {agentResult.trace_id && <small>Trace: {agentResult.trace_id}</small>}
+        {agentResult.status !== 'awaiting_human' && <button type="button" className="storefront-button secondary" onClick={() => void createConciergePlan()} disabled={agentBusy}>Create approval plan</button>}
+      </div>}
+      {agentWorkflow && <div className="storefront-agent-plan">
+        <h3>Visible action plan</h3>
+        {agentWorkflow.plan.steps.map((step) => <article key={step.number}>
+          <span>{step.number}</span><div><strong>{step.title}</strong><small>{step.tool} · Tier {step.tier} · {step.status}</small></div>
+        </article>)}
+        <p><strong>Estimated total:</strong> ₹{agentWorkflow.estimated_total}</p>
+        <div className="storefront-agent-plan-actions">
+          {agentWorkflow.status === 'awaiting_approval' && <button type="button" className="storefront-button" onClick={() => void approveConciergePlan()} disabled={agentBusy}>Approve plan</button>}
+          {agentWorkflow.status === 'approved' && <span className="storefront-feature-status status-in-range">Customer approved · execution paused until fulfillment checks</span>}
+          <button type="button" className="storefront-button secondary" onClick={() => setAgentWorkflow(null)}>Cancel plan</button>
+        </div>
+      </div>}
+      <div className="storefront-ai-chat-safety"><MedicalDisclaimer /><TalkToPharmacist onClick={() => { setChatStore(catalog[0]?.id || ''); setChatOpen(true) }} disabled={!catalog.length} /></div>
+    </section>}
+    <section className="storefront-advanced-care" id="advanced-care" aria-labelledby="advanced-care-title">
+      <div><p className="storefront-eyebrow">ADVANCED CARE</p><h2 id="advanced-care-title">Family health, safety and support</h2><p>Optional modules are available only when enabled by the server and require your consent where health data is stored.</p></div>
+      <FeatureAvailabilityGrid audience="customer" features={featureFlags} error={featureFlagsError} />
+      <div className="storefront-ai-chat-safety"><MedicalDisclaimer /><TalkToPharmacist onClick={() => { setChatStore(catalog[0]?.id || ''); setChatOpen(true) }} disabled={!catalog.length} /></div>
+    </section>
+    <section className="storefront-ai-assistant" id="ai-assistant" aria-labelledby="ai-assistant-title">
+      <div className="storefront-ai-assistant-heading">
+        <div><p className="storefront-eyebrow">CATALOG-ONLY ASSISTANT</p><h2 id="ai-assistant-title">Ask about listed products</h2><p>Matches come only from the selected pharmacy’s public catalog. This assistant cannot assess symptoms or advise medicine use.</p></div>
+        <span className={`storefront-feature-status ${aiChatEnabled ? 'status-in-range' : ''}`}>{aiChatEnabled ? 'Available' : 'Disabled by feature flag'}</span>
+      </div>
+      {featureFlagsError && <p className="storefront-alert error" role="status">{featureFlagsError} Standard medicine search and pharmacy chat remain available.</p>}
+      {!featureFlagsError && featureFlags === null && <p className="storefront-chat-widget-note" role="status">Checking AI feature availability…</p>}
+      {account && <label className="storefront-ai-chat-consent">
+        <input type="checkbox" checked={aiChatConsentActive} onChange={(event) => void saveAIChatConsent(event.target.checked)} disabled={!aiChatEnabled || aiChatConsentBusy} />
+        <span><strong>Optional AI catalog search consent</strong> — if enabled, only matching medicine-name words and this pharmacy’s public product listings are sent to Claude. Your prompt is not saved by this feature. Don’t include symptoms or personal details.</span>
+      </label>}
+      {!account && <p className="storefront-chat-widget-note">Sign in with a verified customer account and opt in before using AI catalog search.</p>}
+      {aiChatError && <p className="storefront-alert error" role="alert">{aiChatError}</p>}
+      <div className="storefront-ai-chat-messages" aria-live="polite">
+        {!aiChatMessages.length && <p className="from-bot">Ask about a product name or strength listed by a participating pharmacy. If there is no catalog match, the assistant will say “No data found.”</p>}
+        {aiChatMessages.map((item) => <article className={item.emergency ? 'storefront-ai-chat-message is-emergency' : 'storefront-ai-chat-message'} key={item.id}>
+          {item.question && <p className="storefront-ai-chat-question"><strong>You:</strong> {item.question}</p>}
+          {!item.emergency && <p>{item.reply}</p>}
+          {item.why && <small><strong>Why am I seeing this?</strong> {item.why}</small>}
+          {item.products?.map((product) => <div className="storefront-ai-product" key={product.id}>
+            <div><strong>{product.name}</strong><span className={`storefront-stock-tag ${product.available ? 'is-available' : 'is-low'}`}>{product.available ? 'In stock' : 'Out of stock'}</span>{product.prescription_required && <small>Prescription required · pharmacist review</small>}</div>
+            <strong>₹{product.price}</strong>
+            <button type="button" className="storefront-button secondary" disabled={!account || !product.available || cartStore !== selectedAIChatStore} onClick={() => addToCart(selectedAIChatStore, product.id)}>{cartStore === selectedAIChatStore ? 'Add to request' : 'Choose pharmacy first'}</button>
+          </div>)}
+          {item.emergency && <p className="storefront-emergency-banner" role="alert">Call emergency services now</p>}
+        </article>)}
+      </div>
+      <form className="storefront-ai-chat-form" onSubmit={sendAIChat}>
+        <input ref={aiChatInputRef} aria-label="Ask about a listed product" maxLength="500" value={aiChatDraft} onChange={(event) => setAiChatDraft(event.target.value)} placeholder="Ask about a product name or strength" disabled={!aiChatEnabled || !account || !aiChatConsentActive || aiChatBusy} />
+        <button type="button" className="storefront-button secondary" disabled title="Voice input is not enabled. Search by typing instead." aria-label="Voice input not enabled">Voice · off</button>
+        <button className="storefront-button" disabled={!aiChatEnabled || !account || !aiChatConsentActive || !selectedAIChatStore || aiChatBusy}>{aiChatBusy ? 'Checking…' : 'Ask AI'}</button>
+      </form>
+      {catalog.length > 0 && <div className="storefront-ai-chat-pharmacy">
+        <label htmlFor="ai-chat-store">Pharmacy catalog</label>
+        <select id="ai-chat-store" value={selectedAIChatStore} onChange={(event) => setAiChatStore(event.target.value)}>
+          {catalog.map((store) => <option key={store.id} value={store.id}>{store.name}</option>)}
+        </select>
+        <button type="button" className="storefront-button secondary" onClick={() => chooseStore(selectedAIChatStore)} disabled={!selectedAIChatStore || cartStore === selectedAIChatStore}>Choose this pharmacy</button>
+      </div>}
+      <div className="storefront-ai-chat-safety"><MedicalDisclaimer /><TalkToPharmacist onClick={() => { setChatStore(selectedAIChatStore || catalog[0]?.id || ''); setChatOpen(true) }} disabled={!catalog.length} /></div>
+      <p className="storefront-chat-widget-note">AI replies stay in this page session and are not retained after you leave. Confirm any product details with the pharmacy; the assistant does not recommend treatment or substitutions.</p>
     </section>
     {error && <p className="storefront-alert error" role="alert">{error}</p>}
     {message && <p className="storefront-alert" role="status">{message}</p>}
@@ -987,7 +1970,7 @@ export function CustomerStorefront() {
       <form onSubmit={authenticate}>{authMode === 'sign-up' && <label>Full name<input name="display_name" type="text" required maxLength="100" autoComplete="name" /><small>Saved to your Google Identity Platform profile and shown in your customer header.</small></label>}<label>Email<input name="email" type="email" required autoComplete="email" /></label>{!resetMode && <label>Password<input name="password" type="password" required minLength="12" autoComplete={authMode === 'sign-up' ? 'new-password' : 'current-password'} /></label>}<button className="storefront-button" disabled={busy || !isIdentityPlatformConfigured}>{busy ? 'Please wait…' : resetMode ? 'Send reset link' : authMode === 'sign-up' ? 'Create customer account' : 'Sign in'}</button>{authMode === 'sign-in' && <button type="button" className="storefront-link" onClick={() => setResetMode(!resetMode)}>{resetMode ? 'Back to sign in' : 'Forgot password?'}</button>}<button type="button" className="storefront-link" onClick={() => { setResetMode(false); setAuthMode(authMode === 'sign-up' ? 'sign-in' : 'sign-up') }}>{authMode === 'sign-up' ? 'Already registered? Sign in' : 'New customer? Create an account'}</button></form>
       {devAuthEnabled && <div className="storefront-dev-auth"><p className="storefront-alert" role="note">Local-only development sign-in. Use only with a local development API and test data; this is not a real customer account.</p><button type="button" className="storefront-button secondary" onClick={continueAsDevelopmentCustomer} disabled={busy}>Continue as local development customer</button></div>}
     </section>}
-    <section className="storefront-catalog">
+    <section className="storefront-catalog" id="store-results">
       {catalogQuery && !hasAvailableMatches && <div className="storefront-empty storefront-search-empty">
         <p className="storefront-eyebrow">{error ? 'LOCAL SEARCH UNAVAILABLE' : 'NO LOCAL STOCK REPORTED'}</p>
         <h2>{error ? 'We could not check pharmacy listings' : catalog.length ? `“${catalogQuery}” is not reported available ${catalogNearby ? 'within 25 km of your location' : `in ${catalogRegion}`}` : catalogNearby ? 'No pharmacy with registered coordinates was found within 25 km' : `No participating pharmacy is registered in ${catalogRegion}`}</h2>
@@ -1008,7 +1991,7 @@ export function CustomerStorefront() {
         <div className="storefront-store-heading"><div><p className="storefront-eyebrow">PHARMACY · {store.region}{store.distance_km != null && <> · {store.distance_km} km away</>}</p><h2>{store.name}</h2></div><div className="storefront-store-actions">{account && store.medicines.some((medicine) => medicine.available) && <button type="button" className={`storefront-button ${cartStore === store.id ? '' : 'secondary'}`} onClick={() => chooseStore(store.id)}>{cartStore === store.id ? 'Selected pharmacy' : 'Choose this pharmacy'}</button>}<button type="button" className="storefront-button secondary" onClick={() => { setChatStore(store.id); setChatOpen(true) }}>Chat with pharmacy</button></div></div>
         {(store.address || store.phone || store.email) && <p className="storefront-store-profile">{store.address}{store.phone && <> · <a href={`tel:${encodeURIComponent(store.phone)}`}>{store.phone}</a></>}{store.email && <> · <a href={`mailto:${encodeURIComponent(store.email)}`}>{store.email}</a></>}</p>}
         {store.medicines.length ? <div className="storefront-medicines">{store.medicines.map((medicine) => <div className="storefront-medicine" key={medicine.id}>
-          <div><strong>{medicine.name}</strong><span>{medicine.brand || medicine.company || medicine.category}</span>{medicine.ai_assisted && <small className="storefront-ai-match">AI-assisted name match · confirm with pharmacy</small>}<small>{medicine.available ? 'Availability reported' : 'Currently out of stock'}</small>{medicine.prescription_required && <small className="prescription-note">Prescription required · pharmacist review</small>}<MedicineLabelInformation information={medicine.label_information} medicineName={medicine.name} /></div>
+          <div><strong>{medicine.name}</strong><span>{medicine.brand || medicine.company || medicine.category}</span>{medicine.ai_assisted && <small className="storefront-ai-match">Possible listing match · check the exact product name, strength, and form with the pharmacy before requesting.</small>}<small>{medicine.available ? 'Availability reported' : 'Currently out of stock'}</small>{medicine.prescription_required && <small className="prescription-note">Prescription required · pharmacist review</small>}<MedicineLabelInformation information={medicine.label_information} medicineName={medicine.name} /></div>
           <div className="storefront-medicine-actions"><strong>₹{medicine.price}</strong>{medicine.available ? <button type="button" disabled={!account || busy || cartStore !== store.id} onClick={() => addToCart(store.id, medicine.id)}>{cart[medicine.id] ? `Add another (${cart[medicine.id]})` : 'Add to request'}</button> : <button type="button" className="storefront-button secondary" disabled={!account || busy} onClick={() => openSourcingRequest(store.id, medicine.name)}>Ask this pharmacy to source</button>}</div>
         </div>)}</div> : catalogQuery && !error && <p className="storefront-no-match">No matching listing here. You can ask this pharmacy to source the medicine.</p>}
         {catalogQuery && !error && account && !store.medicines.some((medicine) => medicine.available) && <div className="storefront-store-order-actions"><a className="storefront-button secondary" href={webSearchUrl} target="_blank" rel="noopener noreferrer">Search the web</a><button type="button" className="storefront-button" onClick={() => openSourcingRequest(store.id)}>Request from {store.name}</button></div>}
@@ -1035,11 +2018,11 @@ export function CustomerStorefront() {
         <button type="button" className="storefront-link" onClick={() => setSourcingOpen(false)}>Cancel</button>
       </form>
     </section>}
-    {account && Boolean(Object.keys(cart).length) && <section className="storefront-account">
+    {account && Boolean(Object.keys(cart).length) && <section className="storefront-account" id="customer-cart">
       <div><p className="storefront-eyebrow">ORDER REQUEST · NO PAYMENT</p><h2>Send a request to the selected store</h2><p>Estimated item total ₹{cartTotal.toFixed(2)}. The store must verify stock, price, and any prescription before confirming.</p></div>
       <form onSubmit={submitOrder}><label>Full name<input name="name" required maxLength="100" /></label><label>Phone<input name="phone" type="tel" required minLength="7" maxLength="32" /></label><label>Delivery address<textarea name="address" required minLength="8" maxLength="600" /></label><label className="storefront-consent"><input name="privacy_notice" type="checkbox" required /><span>I understand my contact, address, and requested items will be shared with this store to respond to my request ({privacyNoticeVersion}).</span></label><button className="storefront-button" disabled={busy}>{busy ? 'Sending…' : 'Submit order request'}</button><small>Prescription-required items are never automatically approved. No online payment or delivery is arranged by this request.</small></form>
     </section>}
-    {account && <section className="storefront-orders"><div className="storefront-store-heading"><div><p className="storefront-eyebrow">YOUR REQUESTS</p><h2>Order status</h2><p className="storefront-refresh-note">Updates every 5 minutes and when you return to this page.</p></div><button type="button" className="storefront-button secondary" onClick={() => void refreshCustomerOrders()}>Refresh</button></div>
+    {account && <section className="storefront-orders" id="customer-orders"><div className="storefront-store-heading"><div><p className="storefront-eyebrow">YOUR REQUESTS</p><h2>Order status</h2><p className="storefront-refresh-note">Updates every 5 minutes and when you return to this page.</p></div><button type="button" className="storefront-button secondary" onClick={() => void refreshCustomerOrders()}>Refresh</button></div>
       {orders.map((order) => {
         const itemSummary = order.sourcing_medicine_name
           ? `${order.sourcing_quantity} × ${order.sourcing_medicine_name}`
@@ -1095,6 +2078,22 @@ export function CustomerStorefront() {
       </>}
     </section>}
     <footer className="storefront-footer">Availability can change. A licensed pharmacist must review prescription medicines and confirm every order. This service does not provide diagnosis or medical advice.</footer>
+    <nav className="storefront-mobile-nav" aria-label="Customer navigation">
+      <a href="#storefront-home"><span aria-hidden="true">⌂</span>Home</a>
+      <button type="button" disabled={!prescriptionScanEnabled} onClick={() => {
+        setPrescriptionStore(cartStore || catalog[0]?.id || '')
+        document.getElementById('prescription-scan')?.scrollIntoView({ behavior: 'smooth' })
+      }} aria-label={prescriptionScanEnabled ? 'Scan prescription' : 'Scan prescription, not enabled yet'}><span aria-hidden="true">▣</span>Scan</button>
+      <button type="button" onClick={() => {
+        const cartSection = document.getElementById('customer-cart')
+        if (cartSection) cartSection.scrollIntoView({ behavior: 'smooth' })
+        else {
+          setMessage('Your request cart is empty. Search a listed medicine and add it to a request.')
+          document.getElementById('store-results')?.scrollIntoView({ behavior: 'smooth' })
+        }
+      }}><span aria-hidden="true">▤</span>Cart{Object.keys(cart).length > 0 && <small>{Object.values(cart).reduce((sum, quantity) => sum + quantity, 0)}</small>}</button>
+      <a href={account ? '#customer-profile' : '#customer-account'}><span aria-hidden="true">◉</span>Profile</a>
+    </nav>
   </main>
 }
 
@@ -1277,6 +2276,11 @@ export function StorefrontAdmin() {
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
   const [orderScreenshots, setOrderScreenshots] = useState({})
+  const [prescriptionPhotos, setPrescriptionPhotos] = useState({})
+  const [prescriptionAudits, setPrescriptionAudits] = useState({})
+  const [editingPrescriptionOrderId, setEditingPrescriptionOrderId] = useState(null)
+  const [prescriptionQueue, setPrescriptionQueue] = useState([])
+  const [prescriptionFeatureState, setPrescriptionFeatureState] = useState('checking')
   const [orderFilter, setOrderFilter] = useState('all')
   const [orderSearch, setOrderSearch] = useState('')
   const [orderSort, setOrderSort] = useState('attention')
@@ -1335,6 +2339,10 @@ export function StorefrontAdmin() {
     }).catch((cause) => { if (active) setError(cause.message) })
     return () => { active = false }
   }, [updateOrders])
+
+  useEffect(() => {
+    void loadPrescriptionQueue()
+  }, [])
 
   useEffect(() => {
     pollingOrders.current = true
@@ -1408,6 +2416,107 @@ export function StorefrontAdmin() {
       setOrderScreenshots((current) => ({ ...current, [order.id]: result.screenshot_data }))
     } catch (cause) {
       setError(cause.message)
+    }
+  }
+
+  async function togglePrescriptionPhoto(order) {
+    if (prescriptionPhotos[order.id]) {
+      setPrescriptionPhotos((current) => {
+        const next = { ...current }
+        delete next[order.id]
+        return next
+      })
+      return
+    }
+    setError('')
+    try {
+      const result = await apiRequest(`/api/orders/${order.id}/prescription`)
+      setPrescriptionPhotos((current) => ({ ...current, [order.id]: result }))
+    } catch (cause) {
+      setError(cause.message)
+    }
+  }
+
+  async function togglePrescriptionAudit(order) {
+    if (prescriptionAudits[order.id]) {
+      setPrescriptionAudits((current) => {
+        const next = { ...current }
+        delete next[order.id]
+        return next
+      })
+      return
+    }
+    setError('')
+    try {
+      const events = await apiRequest(`/api/orders/${order.id}/prescription-audit`)
+      setPrescriptionAudits((current) => ({ ...current, [order.id]: events }))
+    } catch (cause) {
+      setError(cause.message)
+    }
+  }
+
+  async function loadPrescriptionQueue() {
+    setError('')
+    setPrescriptionFeatureState('checking')
+    try {
+      const features = await loadFeatureFlags()
+      if (!features.prescription_scan) {
+        setPrescriptionQueue([])
+        setPrescriptionFeatureState('disabled')
+        return
+      }
+      setPrescriptionQueue(await apiRequest('/api/prescription-reviews'))
+      setPrescriptionFeatureState('enabled')
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not load prescription review settings.')
+      setPrescriptionQueue([])
+      setPrescriptionFeatureState('error')
+    }
+  }
+
+  async function decidePrescriptionReview(scanId, decision) {
+    setBusy(true)
+    setError('')
+    try {
+      await apiRequest(`/api/prescription-reviews/${scanId}`, {
+        method: 'PATCH',
+        body: { decision },
+      })
+      setMessage(`Prescription review marked ${decision === 'approve' ? 'approved' : decision === 'reject' ? 'rejected' : 'edited'}.`)
+      await loadPrescriptionQueue()
+      await refresh()
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Prescription decision could not be saved.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function savePrescriptionOrderEdit(order, event) {
+    event.preventDefault()
+    const formData = new FormData(event.currentTarget)
+    const items = order.items.flatMap((item) => {
+      const quantity = Number(formData.get(`quantity_${item.medicine_id}`))
+      return quantity > 0 ? [{ medicine_id: item.medicine_id, quantity }] : []
+    })
+    if (!items.length) {
+      setError('Keep at least one matched medicine in the pharmacist review.')
+      return
+    }
+    setBusy(true)
+    setError('')
+    try {
+      await apiRequest(`/api/orders/${order.id}/prescription-items`, {
+        method: 'PUT',
+        body: { items },
+      })
+      setEditingPrescriptionOrderId(null)
+      await refresh()
+      setMessage(`Prescription items for request #${order.id} were updated.`)
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Prescription items could not be updated.')
+    } finally {
+      setBusy(false)
     }
   }
 
@@ -1546,6 +2655,41 @@ export function StorefrontAdmin() {
         <p className="storefront-order-template-preview">{activeReplyTemplate.text}</p>
       </div>
     </section>
+    <section className="storefront-prescription-queue" aria-labelledby="prescription-queue-title">
+      <div className="storefront-admin-heading">
+        <div><p className="storefront-eyebrow">PRESCRIPTION PHARMACIST REVIEW · AA</p><h3 id="prescription-queue-title">Prescription review queue</h3><p>Compare the encrypted photo with extracted medicines, confidence, catalog stock and safety flags. Never approve by AI alone.</p></div>
+        <button type="button" className="storefront-button secondary" onClick={() => void loadPrescriptionQueue()} disabled={busy}>Refresh queue</button>
+      </div>
+      {prescriptionFeatureState === 'checking' && <p role="status">Checking prescription review availability…</p>}
+      {prescriptionFeatureState === 'disabled' && <div className="storefront-prescription-feature-status" role="status">
+        <strong>Prescription review is turned off for this deployment.</strong>
+        <p>Enable <code>FEATURE_PRESCRIPTION_SCAN=true</code> in the backend environment and restart the API to accept prescription uploads and show their review queue here. This flag is intentionally off by default.</p>
+      </div>}
+      {prescriptionFeatureState === 'enabled' && !prescriptionQueue.length && <p>No prescriptions are waiting for review.</p>}
+      {prescriptionQueue.map((item) => <article className="storefront-prescription-review-card" key={item.scan_id}>
+        <div className="storefront-prescription-review-grid">
+          <div className="storefront-prescription-review-photo">
+            <strong>Prescription photo · Request #{item.order_id}</strong>
+            {item.order_id && <button type="button" className="storefront-button secondary" onClick={() => void togglePrescriptionPhoto({ id: item.order_id })}>{prescriptionPhotos[item.order_id] ? 'Hide photo' : 'View photo beside extraction'}</button>}
+            {item.order_id && prescriptionPhotos[item.order_id] && <img src={prescriptionPhotos[item.order_id].image_data} alt={`Prescription photo for request ${item.order_id}`} />}
+          </div>
+          <div className="storefront-prescription-extracted">
+            <strong>Extracted medicines</strong>
+            {item.extracted_medicines.length ? <table><thead><tr><th>Medicine</th><th>Strength</th><th>Qty</th><th>Confidence</th></tr></thead><tbody>{item.extracted_medicines.map((line, index) => <tr key={`${line.medicine || 'unknown'}-${index}`}><td>{line.medicine || 'Unclear'}</td><td>{line.strength || 'Unclear'}</td><td>{line.quantity ?? 'Unclear'}</td><td>{typeof line.confidence === 'number' ? `${Math.round(line.confidence * 100)}%` : 'No data'}</td></tr>)}</tbody></table> : <p>No AI extraction. Review the original photo.</p>}
+            <div className="storefront-prescription-flags">
+              {item.stock_flags.map((flag, index) => <span key={`${flag.medicine}-${index}`} className={`storefront-feature-status ${flag.status === 'In stock' ? 'status-in-range' : ''}`}>{flag.status}: {flag.medicine}</span>)}
+              {item.allergy_flags.map((flag, index) => <span key={`${flag.allergy}-${index}`} className="storefront-feature-status">Allergy review: {flag.allergy}</span>)}
+              {item.interaction_flags.map((flag, index) => <span key={index} className="storefront-feature-status">Interaction: {flag.status}</span>)}
+            </div>
+          </div>
+        </div>
+        <div className="storefront-admin-actions">
+          <button type="button" className="storefront-button" disabled={busy} onClick={() => void decidePrescriptionReview(item.scan_id, 'approve')}>Approve</button>
+          <button type="button" className="storefront-button secondary" disabled={busy} onClick={() => void decidePrescriptionReview(item.scan_id, 'edit')}>Edit extraction</button>
+          <button type="button" className="storefront-button danger" disabled={busy} onClick={() => void decidePrescriptionReview(item.scan_id, 'reject')}>Reject</button>
+        </div>
+      </article>)}
+    </section>
     <h3>Order requests</h3>
     {orders.length > 0 && <p className="storefront-order-results">Showing {sortedOrders.length} of {orders.length} requests</p>}
     {!orders.length && <p>No order requests.</p>}
@@ -1564,8 +2708,28 @@ export function StorefrontAdmin() {
               : `Received ${Math.floor(ageMinutes / 1_440)}d ago`
       return <article className="storefront-admin-order" key={order.id}>
         <div className="storefront-admin-order-heading"><div><strong>Request #{order.id} · {order.customer_name}</strong><span>{order.customer_email} · {order.customer_phone}</span><span>{order.delivery_address}</span><span>{new Date(order.created_at).toLocaleString('en-IN')} · {ageLabel}</span></div><span className={`storefront-status status-${order.status}`}>{order.status}</span></div>
-        {order.sourcing_medicine_name ? <div><strong>Sourcing request: {order.sourcing_quantity} × {order.sourcing_medicine_name}</strong><div className="storefront-admin-screenshot"><button type="button" className="storefront-button secondary" onClick={() => void toggleOrderScreenshot(order)}>{orderScreenshots[order.id] ? 'Hide screenshot' : 'View customer screenshot'}</button>{orderScreenshots[order.id] && <><a href={orderScreenshots[order.id]} download={`sourcing-request-${order.id}-screenshot`}>Download customer screenshot</a><img src={orderScreenshots[order.id]} alt={`Customer web-search screenshot for ${order.sourcing_medicine_name}`} /></>}</div></div> : <ul>{order.items.map((item) => <li key={item.medicine_id}>{item.quantity} × {item.name} · ₹{item.unit_price}{item.prescription_required ? ' · PRESCRIPTION REQUIRED' : ''}</li>)}</ul>}
+        {order.sourcing_medicine_name ? <div><strong>Sourcing request: {order.sourcing_quantity} × {order.sourcing_medicine_name}</strong><div className="storefront-admin-screenshot"><button type="button" className="storefront-button secondary" onClick={() => void toggleOrderScreenshot(order)}>{orderScreenshots[order.id] ? 'Hide screenshot' : 'View customer screenshot'}</button>{orderScreenshots[order.id] && <><a href={orderScreenshots[order.id]} download={`sourcing-request-${order.id}-screenshot`}>Download customer screenshot</a><img src={orderScreenshots[order.id]} alt={`Customer web-search screenshot for ${order.sourcing_medicine_name}`} /></>}</div></div> : order.prescription_scan_id ? <div className="storefront-prescription-review">
+          <ul>{order.items.map((item) => <li key={item.medicine_id}>{item.quantity} × {item.name} · ₹{item.unit_price}{item.prescription_required ? ' · PRESCRIPTION REQUIRED' : ''}</li>)}</ul>
+          <div className="storefront-prescription-owner-photo">
+            <strong>Prescription · {order.prescription_review_status?.replaceAll('_', ' ')}</strong>
+            {['submitted', 'in_review'].includes(order.prescription_review_status) && <button type="button" className="storefront-button secondary" onClick={() => void togglePrescriptionPhoto(order)}>{prescriptionPhotos[order.id] ? 'Hide prescription photo' : 'View prescription photo'}</button>}
+            {prescriptionPhotos[order.id] && <><a href={prescriptionPhotos[order.id].image_data} download={`prescription-${order.id}.${prescriptionPhotos[order.id].media_type.split('/')[1] === 'jpeg' ? 'jpg' : prescriptionPhotos[order.id].media_type.split('/')[1]}`}>Download photo</a><img src={prescriptionPhotos[order.id].image_data} alt={`Customer prescription for order ${order.id}`} /></>}
+            {['reviewed', 'rejected', 'expired', 'deleted'].includes(order.prescription_review_status) && <small>The original prescription image is no longer available.</small>}
+            <button type="button" className="storefront-button secondary" onClick={() => void togglePrescriptionAudit(order)}>{prescriptionAudits[order.id] ? 'Hide audit log' : 'View audit log'}</button>
+            {prescriptionAudits[order.id] && <ol className="storefront-prescription-audit">{prescriptionAudits[order.id].map((event, index) => <li key={`${event.event}-${event.created_at}-${index}`}><strong>{event.event.replaceAll('_', ' ')}</strong><span>{event.actor} · {new Date(event.created_at).toLocaleString('en-IN')}</span></li>)}</ol>}
+          </div>
+        </div> : <ul>{order.items.map((item) => <li key={item.medicine_id}>{item.quantity} × {item.name} · ₹{item.unit_price}{item.prescription_required ? ' · PRESCRIPTION REQUIRED' : ''}</li>)}</ul>}
         {order.requires_pharmacist_review && <p className="prescription-note">A responsible pharmacist must review prescription requirements and eligibility for sale before confirming this request.</p>}
+        {order.prescription_scan_id && order.status === 'reviewing' && ['submitted', 'in_review'].includes(order.prescription_review_status) && <div>
+          {editingPrescriptionOrderId === order.id
+            ? <form className="storefront-admin-bill-form" onSubmit={(event) => void savePrescriptionOrderEdit(order, event)}>
+              <h4>Edit matched medicines and quantities</h4>
+              {order.items.map((item) => <label key={item.medicine_id}>{item.name} · requested quantity<input name={`quantity_${item.medicine_id}`} type="number" min="0" max="20" required defaultValue={item.quantity} /></label>)}
+              <button className="storefront-button" disabled={busy}>{busy ? 'Saving…' : 'Save prescription edits'}</button>
+              <button type="button" className="storefront-button secondary" onClick={() => setEditingPrescriptionOrderId(null)}>Cancel edit</button>
+            </form>
+            : <button type="button" className="storefront-button secondary" onClick={() => setEditingPrescriptionOrderId(order.id)}>Edit matched items</button>}
+        </div>}
         {order.bill && <div className="storefront-admin-bill"><strong>Bill total: ₹{order.bill.total}</strong><span>Payment instructions: {order.bill.payment_details}</span></div>}
         <div className="storefront-admin-actions">
           {order.status === 'requested' && <button className="storefront-button secondary" disabled={busy} onClick={() => void updateOrder(order, 'reviewing')}>Start review</button>}

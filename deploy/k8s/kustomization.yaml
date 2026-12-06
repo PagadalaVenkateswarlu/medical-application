@@ -8,7 +8,6 @@ resources:
   - 22-retention-secrets.yaml
   - 30-frontend.yaml
   - 35-schema-migration.yaml
-  - 40-api.yaml
   - 45-retention-cronjob.yaml
   - 49-backend-security.yaml
-  - 50-ingress.yaml
+# Apply 40-api.yaml and 50-ingress.yaml separately after migration and grant checks.

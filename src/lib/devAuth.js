@@ -17,7 +17,7 @@ export function getDevAuthUser() {
   return {
     uid: role === 'customer' ? 'local-dev-customer' : 'local-dev-store-owner',
     email: role === 'owner' ? 'dev-owner@local.test' : role === 'staff' ? 'dev-sales-staff@local.test' : 'dev-customer@local.test',
-    displayName: role === 'customer' ? 'Riya Sharma' : undefined,
+    displayName: role === 'customer' ? 'Venkat' : undefined,
     emailVerified: true,
     devAuth: true,
     devRole: role,

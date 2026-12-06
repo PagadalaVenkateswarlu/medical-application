@@ -35,107 +35,174 @@ struct SceneTiming {
 let isPreview = CommandLine.arguments.contains("--preview")
 let allScenes = [
     DemoScene(
-        kicker: "MEET THE PLATFORM",
-        title: "A clearer path from search to store",
-        narration: "Meet Venkateswara Medical Store: a responsive marketplace for nearby pharmacy discovery, plus a workspace for store owners and staff. This is a product walkthrough using demonstration data.",
+        kicker: "STEP-BY-STEP GUIDE",
+        title: "Find a pharmacy near you",
+        narration: "Need to find a medicine nearby? This guide shows you how to look for a pharmacy, send a request, and check the reply. Then we will show the pages shop owners and staff use each day.",
         visual: .hero,
         accent: NSColor(hex: 0x68D8A5)
     ),
     DemoScene(
-        kicker: "FOR CUSTOMERS",
-        title: "Start with the place, not the product",
-        narration: "Customers begin with a place: current location, map selection, or a city or locality. Nearby search is limited to twenty-five kilometers, so customers can explore participating stores in their area.",
+        kicker: "FEATURES THAT SET IT APART",
+        title: "Search, request, and follow up",
+        narration: "A useful difference is that the journey does not stop at search. Customers can ask a pharmacy to check an item, chat with the shop, and follow the reply. The pharmacy manages its own listings and stock. Owners choose staff access. Optional AI only helps with listed items and store questions, never treatment.",
+        visual: .requests,
+        accent: NSColor(hex: 0x68D8A5)
+    ),
+    DemoScene(
+        kicker: "CUSTOMER · CHOOSE A PLACE",
+        title: "First, choose your area",
+        narration: "Tap your current location, choose a point on the map, or type your town or area. Nearby search looks for local pharmacies within about twenty-five kilometres. If location does not work, type your area instead.",
         visual: .location,
         accent: NSColor(hex: 0x69D6DF)
     ),
     DemoScene(
-        kicker: "LOCAL CATALOG",
-        title: "See what nearby stores list",
-        narration: "Browse each store's public medicine listings and availability. Search suggestions help find listed products; they are not substitutions or medical advice. Confirm the exact name and strength directly with the pharmacy.",
+        kicker: "CUSTOMER · SEARCH",
+        title: "Type the medicine name",
+        narration: "Type the name in the search box. Suggestions come from items local pharmacies show in the app. Tap the name you mean. A spelling suggestion only helps with typing. It does not mean a different medicine is a replacement.",
         visual: .catalog,
         accent: NSColor(hex: 0xA6A1FF)
     ),
     DemoScene(
-        kicker: "CUSTOMER REQUESTS",
-        title: "Keep the pharmacy in control",
-        narration: "If an item isn't listed, a customer can send a consented sourcing request to a selected pharmacy, with quantity, a search screenshot, and delivery details. Customers can review request status and download a manually prepared bill. There is no online payment or delivery service in this release.",
-        visual: .requests,
-        accent: NSColor(hex: 0xFFC66D)
-    ),
-    DemoScene(
-        kicker: "STORE PROFILE + INVENTORY",
-        title: "Your public details, your catalog",
-        narration: "Store owners manage public shop details and map coordinates in Profile. Inventory tracks medicine records and stock, with public listings controlled by the store. Low-stock and expiry observations help the team organize work. Owners can also enter source-linked, pharmacist-reviewed leaflet summaries.",
-        visual: .profile,
-        accent: NSColor(hex: 0x68D8A5)
-    ),
-    DemoScene(
-        kicker: "DAILY OPERATIONS",
-        title: "The essentials in one workspace",
-        narration: "Record sales and purchases, prepare printable bills, and review activity through calendar and reports. The overview brings sales, stock, low-stock reminders, and activity into one place.",
-        visual: .operations,
-        accent: NSColor(hex: 0x69D6DF)
-    ),
-    DemoScene(
-        kicker: "CUSTOMER CARE + PRIVACY",
-        title: "Stay connected. Handle data carefully.",
-        narration: "Customers can chat with participating stores, review their own requests and statuses, and download an electronic bill when the pharmacy has prepared one. Owner-only customer history is based on consented sale details. Privacy tools support customer exports, verified erasure requests, and audit history.",
-        visual: .privacy,
-        accent: NSColor(hex: 0xA6A1FF)
-    ),
-    DemoScene(
-        kicker: "TEAM ACCESS",
-        title: "Give each teammate the right access",
-        narration: "Owners invite staff and grant specific inventory or non-prescription sales access. Customer details, bills, reports, privacy tools, and team administration remain owner-only.",
-        visual: .team,
-        accent: NSColor(hex: 0xFFC66D)
-    ),
-    DemoScene(
-        kicker: "ONLINE ORDER DESK",
-        title: "Useful signals. Human decisions.",
-        narration: "Order requests remain human-controlled. Owners can sort, search and filter the inbox, see age and review status, and copy static response drafts. No order data is sent to an AI service by these local tools. Prescription-required requests need responsible pharmacist review.",
-        visual: .orderDesk,
-        accent: NSColor(hex: 0x68D8A5)
-    ),
-    DemoScene(
-        kicker: "AI, WITH BOUNDARIES",
-        title: "Assistance for finding, not prescribing",
-        narration: "Optional, customer-opt-in AI matching is limited to public catalog names and safe store-support intents, with fixed server-built replies. Operational insights are deterministic. No diagnosis, treatment, dose, or medicine recommendations.",
+        kicker: "CUSTOMER · OPTIONAL AI HELP",
+        title: "Help with searching, not treatment",
+        narration: "If you switch it on, the AI computer helper can match your words to medicines a pharmacy shows, or answer basic store questions. It cannot tell you what medicine to take, suggest a replacement, or give a dose.",
         visual: .intelligence,
         accent: NSColor(hex: 0x69D6DF)
     ),
     DemoScene(
-        kicker: "FLEXIBLE WORKSPACE",
-        title: "A familiar feel across screens",
-        narration: "Supplier connections open public searches, not live ordering or verified stock. Choose light or dark mode and a color palette across responsive phone and desktop layouts.",
-        visual: .connections,
+        kicker: "CUSTOMER · PHARMACIES",
+        title: "Look at nearby pharmacies",
+        narration: "The list shows local pharmacies that use the app and the items they show. Open a pharmacy to see its details, prices, and contact options. Items can sell out, so ask the pharmacy to confirm the exact name, strength, and price.",
+        visual: .requests,
+        accent: NSColor(hex: 0xFFC66D)
+    ),
+    DemoScene(
+        kicker: "CUSTOMER · SEND A REQUEST",
+        title: "Ask the pharmacy to check",
+        narration: "Choose a pharmacy, choose an item and how many you need, then sign in to send your request. Add the contact or address details the form asks for, and agree before sharing them. You can look around without an account, but need one to send a request. The pharmacy checks the item and price before saying yes.",
+        visual: .profile,
+        accent: NSColor(hex: 0x68D8A5)
+    ),
+    DemoScene(
+        kicker: "CUSTOMER · ITEM NOT LISTED?",
+        title: "Ask if it can be found",
+        narration: "Cannot find an item? Ask a pharmacy to look for it. Type the name and how many you need. You may add a picture of your search. The pharmacy must check if it can get the item. Sending this request does not mean it is available.",
+        visual: .operations,
+        accent: NSColor(hex: 0x69D6DF)
+    ),
+    DemoScene(
+        kicker: "CUSTOMER · REQUEST STATUS",
+        title: "See what happens next",
+        narration: "Sign in and open Your Requests to see the pharmacy's updates. Open a request for more details. If the pharmacy makes a bill, you can download it here. The app does not take online payment, hold items, or arrange delivery.",
+        visual: .privacy,
         accent: NSColor(hex: 0xA6A1FF)
     ),
     DemoScene(
-        kicker: "A TRANSPARENT DEMO",
-        title: "Explore the workflow. Review before launch.",
-        narration: "This is a demo and deployment scaffold, not a production-ready service. Live identity and cloud setup, pharmacy verification, payment, delivery, independent security testing, and qualified regulatory and privacy review are not included. Use synthetic data only. Venkateswara Medical Store: clearer workflows, with people making the decisions.",
+        kicker: "CUSTOMER · ACCOUNT AND CHAT",
+        title: "Ask the store a question",
+        narration: "Create an account with your email and check your email to finish signing up. If you forget your password, use Forgot Password. Then you can message a pharmacy about items, price, or shop details. Some basic questions may get an automatic reply. Chat is not for health advice.",
+        visual: .catalog,
+        accent: NSColor(hex: 0x69D6DF)
+    ),
+    DemoScene(
+        kicker: "STORE · OVERVIEW",
+        title: "Start at the home page",
+        narration: "The store owner and staff sign in to reach Overview, the shop's home page. It puts today's recorded sales, items in stock, and items needing attention in one place. Tap a number or button to open the page for that job.",
+        visual: .hero,
+        accent: NSColor(hex: 0x68D8A5)
+    ),
+    DemoScene(
+        kicker: "STORE · PROFILE",
+        title: "Show customers your shop",
+        narration: "Profile is the shop's page that customers can see. The owner can change the shop name, address, phone, area, and map location. Customers use these details to find and contact the pharmacy.",
+        visual: .profile,
+        accent: NSColor(hex: 0x69D6DF)
+    ),
+    DemoScene(
+        kicker: "STORE · INVENTORY",
+        title: "Keep medicine details current",
+        narration: "Inventory is the shop's medicine list. Add or change the name, brand, price, number of items, and expiry date. Choose which items customers can see. The owner can add medicine label information for review. Out of Stock shows items with none left.",
+        visual: .catalog,
+        accent: NSColor(hex: 0xA6A1FF)
+    ),
+    DemoScene(
+        kicker: "STORE · SALES AND PURCHASES",
+        title: "Record what comes and goes",
+        narration: "In Sales, record what the shop sells. In Purchases, record new items the shop receives. This helps keep the shelf count right. Bills lets the owner find a past sale and print a receipt. Staff cannot open the owner's bills.",
+        visual: .operations,
+        accent: NSColor(hex: 0xFFC66D)
+    ),
+    DemoScene(
+        kicker: "STORE · CALENDAR AND REPORTS",
+        title: "Review work by date",
+        narration: "Calendar shows shop activity by day. Reports compare sales and purchases over time. Notifications show reminders and updates. Use these pages to look back at the shop's work. They cannot promise what will sell tomorrow.",
+        visual: .reports,
+        accent: NSColor(hex: 0x68D8A5)
+    ),
+    DemoScene(
+        kicker: "STORE · ONLINE ORDERS",
+        title: "Review each customer request",
+        narration: "Online Orders is where customer requests arrive. Find a request, open it, and update its status after checking it. Confirm only after checking the item and price. A pharmacist must review medicines that need a doctor's prescription.",
+        visual: .orderDesk,
+        accent: NSColor(hex: 0x69D6DF)
+    ),
+    DemoScene(
+        kicker: "STORE · CHAT AND CUSTOMER HISTORY",
+        title: "Help customers with care",
+        narration: "Customer Chat is where the shop answers messages. A basic automatic reply may help with listed items and prices. Customer History helps the owner find an old sale, but only when the customer agreed to save their details. It is not a health record.",
+        visual: .privacy,
+        accent: NSColor(hex: 0xA6A1FF)
+    ),
+    DemoScene(
+        kicker: "STORE · TEAM ACCESS",
+        title: "Give each worker the right access",
+        narration: "The owner can invite a worker and choose which pages they may use. A worker may be allowed to check items or record some sales. Only the owner can open bills, customer history, reports, privacy tools, and team settings.",
+        visual: .team,
+        accent: NSColor(hex: 0xFFC66D)
+    ),
+    DemoScene(
+        kicker: "STORE · NOTES AND CONNECTIONS",
+        title: "Save ideas for later",
+        narration: "New Medicines is a place to save product names to look at later. Connections opens supplier websites or searches, but does not check live stock or place an order. You can change the screen between light and dark and pick a colour theme.",
+        visual: .connections,
+        accent: NSColor(hex: 0x68D8A5)
+    ),
+    DemoScene(
+        kicker: "STORE · INSIGHTS AND PRIVACY",
+        title: "Notice things. Protect details.",
+        narration: "AI Insights shows shop reminders, such as items running low or nearing expiry. It does not choose medicines or give health advice. Privacy and Data lets the owner download customer information, handle checked requests to delete it, and review a history of changes. Save contact details only with the customer's agreement.",
+        visual: .intelligence,
+        accent: NSColor(hex: 0x69D6DF)
+    ),
+    DemoScene(
+        kicker: "A NOTE FOR EVERYONE",
+        title: "The pharmacist makes the decision",
+        narration: "This app helps people find a pharmacy and helps a shop organize its work. It does not tell you how to treat an illness, take online payment, or arrange delivery. Always ask the pharmacy to confirm the exact medicine, price, and whether a doctor's prescription is needed.",
         visual: .launch,
         accent: NSColor(hex: 0xFFC66D)
     ),
 ]
 let scenes = isPreview ? Array(allScenes.prefix(2)) : allScenes
 
-let width = 1080
-let height = 1920
+let isLandscape = CommandLine.arguments.contains("--landscape")
+let width = isLandscape ? 1920 : 1080
+let height = isLandscape ? 1080 : 1920
 let framesPerSecond = 30
-let interScenePause = 0.15
+let interScenePause = 0.55
 let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
 let outputFolder = root.appendingPathComponent("public/demo", isDirectory: true)
-let outputBasename = isPreview ? "preview" : "venkateswara-pharmacy-platform-demo"
+let outputBasename = isPreview
+    ? (isLandscape ? "preview-laptop" : "preview")
+    : (isLandscape ? "venkateswara-pharmacy-platform-demo-laptop" : "venkateswara-pharmacy-platform-demo")
 let outputURL = outputFolder.appendingPathComponent("\(outputBasename).mp4")
 let subtitlesURL = outputFolder.appendingPathComponent("\(outputBasename).srt")
+let webVTTURL = outputFolder.appendingPathComponent("\(outputBasename).vtt")
 let tempFolder = FileManager.default.temporaryDirectory.appendingPathComponent("venkateswara-demo-\(UUID().uuidString)", isDirectory: true)
 
 func runSay(text: String, output: URL) throws {
     let process = Process()
     process.executableURL = URL(fileURLWithPath: "/usr/bin/say")
-    process.arguments = ["-v", "Aman", "-r", "175", "-o", output.path, text]
+    process.arguments = ["-v", "Aman", "-r", "145", "-o", output.path, text]
     try process.run()
     process.waitUntilExit()
     guard process.terminationStatus == 0 else {
@@ -244,12 +311,15 @@ func drawMockWindow(_ scene: DemoScene, progress: Double) {
     let card = CGRect(x: x, y: y + offset, width: w, height: h)
     roundedRect(card, radius: 30, fill: color(0xF9FBFA), stroke: color(0xFFFFFF, alpha: 0.8), lineWidth: 2)
 
-    drawCircle(x + 32, y + 28 + offset, 40, color(0xE2F3EA))
-    drawText("V", in: CGRect(x: x + 32, y: y + 34 + offset, width: 40, height: 30), size: 22, color: color(0x286D4F), weight: .bold, alignment: .center)
-    drawText("VENKATESWARA", in: CGRect(x: x + 86, y: y + 26 + offset, width: 250, height: 24), size: 16, color: color(0x263B30), weight: .bold)
-    drawText("PHARMACY WORKSPACE", in: CGRect(x: x + 86, y: y + 49 + offset, width: 280, height: 19), size: 11, color: color(0x718078), weight: .bold)
-    drawCircle(x + w - 105, y + 30 + offset, 14, color(0xE5EDE8))
-    drawCircle(x + w - 70, y + 30 + offset, 14, color(0xE5EDE8))
+    drawCircle(x + 32, y + 28 + offset, 40, color(0xF7EDF2))
+    drawText("V", in: CGRect(x: x + 32, y: y + 34 + offset, width: 40, height: 30), size: 22, color: color(0x9C4C70), weight: .bold, alignment: .center)
+    drawText("VENKATESWARA", in: CGRect(x: x + 86, y: y + 26 + offset, width: 250, height: 24), size: 16, color: color(0x3B2934), weight: .bold)
+    let workspaceTitle = scene.kicker.hasPrefix("CUSTOMER") || scene.kicker.hasPrefix("STEP") || scene.kicker.hasPrefix("FEATURES")
+        ? "CUSTOMER PHARMACY SEARCH"
+        : "STORE OWNER WORKSPACE"
+    drawText(workspaceTitle, in: CGRect(x: x + 86, y: y + 49 + offset, width: 280, height: 19), size: 11, color: color(0x806578), weight: .bold)
+    drawCircle(x + w - 105, y + 30 + offset, 14, color(0xF7EDF2))
+    drawCircle(x + w - 70, y + 30 + offset, 14, color(0xF7EDF2))
     drawCircle(x + w - 39, y + 25 + offset, 38, scene.accent.withAlphaComponent(0.24))
 
     drawLine([(x + 30, y + 88 + offset), (x + w - 30, y + 88 + offset)], color: color(0xE7ECE8), width: 1)
@@ -258,60 +328,98 @@ func drawMockWindow(_ scene: DemoScene, progress: Double) {
 
     switch scene.visual {
     case .hero:
-        drawText("A good day to take care.", in: CGRect(x: ix, y: iy, width: 700, height: 46), size: 26, color: color(0x253B30), weight: .bold)
-        drawText("A clear view of your store activity.", in: CGRect(x: ix, y: iy + 44, width: 650, height: 28), size: 16, color: color(0x77847C))
+        let isStoreOverview = scene.kicker.hasPrefix("STORE")
+        drawText(isStoreOverview ? "Today's shop overview" : "Medicine for your area", in: CGRect(x: ix, y: iy, width: 700, height: 46), size: 26, color: color(0x253B30), weight: .bold)
+        drawText(isStoreOverview ? "A clear view of the work that needs attention." : "Find a pharmacy, one step at a time.", in: CGRect(x: ix, y: iy + 44, width: 650, height: 28), size: 16, color: color(0x77847C))
         drawMetric("SALES", "Today", x: ix, y: iy + 98, accent: color(0x68A982))
         drawMetric("IN STOCK", "Inventory", x: ix + 270, y: iy + 98, accent: color(0x56A8C7))
         drawMetric("TO REVIEW", "Reminders", x: ix + 540, y: iy + 98, accent: color(0xD29A55))
         drawChart(x: ix, y: iy + 275, width: 830, height: 155, accent: scene.accent)
     case .location:
         drawText("Choose an area to explore", in: CGRect(x: ix, y: iy, width: 600, height: 35), size: 23, color: color(0x253B30), weight: .bold)
-        drawTag("CURRENT LOCATION", x: ix, y: iy + 53, width: 224, accent: color(0x2F8763))
-        drawTag("CITY OR LOCALITY", x: ix + 245, y: iy + 53, width: 220, accent: color(0x408DA7))
+        drawTag("CURRENT LOCATION", x: ix, y: iy + 53, width: 224, accent: color(0xA65378))
+        drawTag("CITY OR LOCALITY", x: ix + 245, y: iy + 53, width: 220, accent: color(0x8B5470))
         drawMap(x: ix, y: iy + 118, width: 830, height: 300, accent: scene.accent)
     case .catalog:
-        drawText("Nearby public listings", in: CGRect(x: ix, y: iy, width: 700, height: 35), size: 23, color: color(0x253B30), weight: .bold)
-        drawSearchBar(x: ix, y: iy + 54, width: 830, placeholder: "Search listed medicines")
-        drawStoreCard(x: ix, y: iy + 128, title: "Participating pharmacy", sub: "Listed availability · confirm with store", accent: scene.accent)
-        drawStoreCard(x: ix, y: iy + 258, title: "Nearby pharmacy", sub: "Store-published catalog details", accent: color(0x69A482))
-    case .requests:
-        drawText("A clear request journey", in: CGRect(x: ix, y: iy, width: 700, height: 35), size: 23, color: color(0x253B30), weight: .bold)
-        drawTag("CUSTOMER CONSENT", x: ix, y: iy + 55, width: 245, accent: color(0x39885F))
-        drawLine([(ix + 80, iy + 205), (ix + 415, iy + 205), (ix + 750, iy + 205)], color: color(0xDCE8DF), width: 8)
-        let steps = [("1", "Request sent"), ("2", "Store review"), ("3", "Status update")]
-        for (index, item) in steps.enumerated() {
-            let cx = ix + 80 + CGFloat(index) * 335
-            drawCircle(cx - 29, iy + 176, 58, scene.accent.withAlphaComponent(index == 1 ? 0.32 : 0.17))
-            drawText(item.0, in: CGRect(x: cx - 18, y: iy + 192, width: 36, height: 25), size: 18, color: color(0x286D4F), weight: .bold, alignment: .center)
-            drawText(item.1, in: CGRect(x: cx - 110, y: iy + 255, width: 220, height: 35), size: 16, color: color(0x34483D), weight: .bold, alignment: .center)
+        if scene.kicker.contains("INVENTORY") {
+            drawText("Medicine stock and public listings", in: CGRect(x: ix, y: iy, width: 760, height: 35), size: 23, color: color(0x253B30), weight: .bold)
+            drawStoreCard(x: ix, y: iy + 62, title: "Medicine · price · quantity", sub: "Edit details and check expiry dates", accent: scene.accent)
+            drawStoreCard(x: ix, y: iy + 188, title: "Available to customers", sub: "Owner chooses which items are listed", accent: color(0x69A482))
+            drawStoreCard(x: ix, y: iy + 314, title: "Out of stock", sub: "Find items that need attention", accent: color(0xD29A55))
+        } else if scene.kicker.contains("ACCOUNT AND CHAT") {
+            drawText("Ask the pharmacy", in: CGRect(x: ix, y: iy, width: 700, height: 35), size: 23, color: color(0x253B30), weight: .bold)
+            roundedRect(CGRect(x: ix, y: iy + 60, width: 590, height: 82), radius: 18, fill: color(0xE8F3EC))
+            drawText("Is this item listed?", in: CGRect(x: ix + 24, y: iy + 82, width: 530, height: 35), size: 18, color: color(0x34483D))
+            roundedRect(CGRect(x: ix + 220, y: iy + 170, width: 610, height: 100), radius: 18, fill: color(0xF0ECFA))
+            drawText("The pharmacy can confirm the listed price and availability.", in: CGRect(x: ix + 244, y: iy + 194, width: 560, height: 60), size: 17, color: color(0x34483D))
+            drawSearchBar(x: ix, y: iy + 310, width: 830, placeholder: "Write a store question")
+        } else {
+            drawText("Find a listed medicine", in: CGRect(x: ix, y: iy, width: 700, height: 35), size: 23, color: color(0x253B30), weight: .bold)
+            drawSearchBar(x: ix, y: iy + 54, width: 830, placeholder: "Type a medicine name")
+            drawStoreCard(x: ix, y: iy + 128, title: "Suggested listed item", sub: "Check the exact name and strength", accent: scene.accent)
+            drawStoreCard(x: ix, y: iy + 258, title: "Optional spelling help", sub: "Not a medicine replacement", accent: color(0x69A482))
         }
-        drawTag("NO ONLINE PAYMENT", x: ix + 270, y: iy + 337, width: 280, accent: color(0xA16A28))
+    case .requests:
+        drawText("Pharmacies near your chosen area", in: CGRect(x: ix, y: iy, width: 760, height: 35), size: 23, color: color(0x253B30), weight: .bold)
+        drawStoreCard(x: ix, y: iy + 62, title: "Nearby pharmacy", sub: "Listed item · price · contact details", accent: scene.accent)
+        drawStoreCard(x: ix, y: iy + 188, title: "Another nearby pharmacy", sub: "Ask the store to confirm availability", accent: color(0x8B5470))
+        drawTag("CHOOSE A PHARMACY", x: ix + 270, y: iy + 332, width: 280, accent: color(0xA65378))
     case .profile:
-        drawText("Public store profile", in: CGRect(x: ix, y: iy, width: 600, height: 35), size: 23, color: color(0x253B30), weight: .bold)
-        drawField("Shop name", x: ix, y: iy + 65, width: 430)
-        drawField("City or locality", x: ix, y: iy + 150, width: 430)
-        drawField("Customer contact", x: ix, y: iy + 235, width: 430)
-        drawTag("PUBLIC LISTING", x: ix, y: iy + 335, width: 225, accent: color(0x39885F))
-        drawMap(x: ix + 490, y: iy + 57, width: 320, height: 325, accent: scene.accent)
+        if scene.kicker.hasPrefix("CUSTOMER") {
+            drawText("Request this item from one pharmacy", in: CGRect(x: ix, y: iy, width: 760, height: 35), size: 23, color: color(0x253B30), weight: .bold)
+            drawField("Choose item and quantity", x: ix, y: iy + 54, width: 430)
+            drawField("Sign in to send your request", x: ix, y: iy + 142, width: 430)
+            drawField("Add a note for the pharmacy", x: ix, y: iy + 230, width: 430)
+            drawTag("THE STORE MUST CONFIRM", x: ix, y: iy + 338, width: 300, accent: color(0xA16A28))
+            drawMap(x: ix + 490, y: iy + 57, width: 320, height: 325, accent: scene.accent)
+        } else {
+            drawText("Public store profile", in: CGRect(x: ix, y: iy, width: 600, height: 35), size: 23, color: color(0x253B30), weight: .bold)
+            drawField("Shop name", x: ix, y: iy + 65, width: 430)
+            drawField("City or locality", x: ix, y: iy + 150, width: 430)
+            drawField("Customer contact", x: ix, y: iy + 235, width: 430)
+            drawTag("PUBLIC LISTING", x: ix, y: iy + 335, width: 225, accent: color(0xA65378))
+            drawMap(x: ix + 490, y: iy + 57, width: 320, height: 325, accent: scene.accent)
+        }
     case .operations:
-        drawText("One workspace for daily tasks", in: CGRect(x: ix, y: iy, width: 700, height: 35), size: 23, color: color(0x253B30), weight: .bold)
-        drawTaskCard("Inventory", "Stock and expiry", x: ix, y: iy + 70, accent: color(0x56A8C7))
-        drawTaskCard("Sales", "Record transactions", x: ix + 278, y: iy + 70, accent: color(0x68A982))
-        drawTaskCard("Purchases", "Track supplier entries", x: ix + 556, y: iy + 70, accent: color(0xD29A55))
-        drawChart(x: ix, y: iy + 270, width: 830, height: 160, accent: scene.accent)
+        if scene.kicker.hasPrefix("CUSTOMER") {
+            drawText("Ask the pharmacy to look for an item", in: CGRect(x: ix, y: iy, width: 780, height: 35), size: 23, color: color(0x253B30), weight: .bold)
+            drawTaskCard("Name", "What are you looking for?", x: ix, y: iy + 75, accent: color(0x56A8C7))
+            drawTaskCard("Quantity", "How many do you need?", x: ix + 278, y: iy + 75, accent: color(0x8B5470))
+            drawTaskCard("Picture", "Optional search screenshot", x: ix + 556, y: iy + 75, accent: color(0xB97796))
+            drawTag("THE PHARMACY CHECKS FIRST", x: ix + 270, y: iy + 310, width: 330, accent: scene.accent)
+        } else {
+            drawText("Daily records keep stock in view", in: CGRect(x: ix, y: iy, width: 780, height: 35), size: 23, color: color(0x253B30), weight: .bold)
+            drawTaskCard("Sales", "Record items sold", x: ix, y: iy + 70, accent: color(0x56A8C7))
+            drawTaskCard("Purchases", "Record stock received", x: ix + 278, y: iy + 70, accent: color(0x8B5470))
+            drawTaskCard("Bills", "Find and print receipts", x: ix + 556, y: iy + 70, accent: color(0xB97796))
+            drawChart(x: ix, y: iy + 270, width: 830, height: 160, accent: scene.accent)
+        }
     case .reports:
         drawText("Activity at a glance", in: CGRect(x: ix, y: iy, width: 700, height: 35), size: 23, color: color(0x253B30), weight: .bold)
         drawChart(x: ix, y: iy + 70, width: 505, height: 330, accent: scene.accent)
-        drawCalendarCard(x: ix + 540, y: iy + 70, width: 290, height: 330, accent: color(0x68A982))
+        drawCalendarCard(x: ix + 540, y: iy + 70, width: 290, height: 330, accent: color(0xA65378))
     case .privacy:
-        drawText("Customer care, with owner controls", in: CGRect(x: ix, y: iy, width: 760, height: 35), size: 23, color: color(0x253B30), weight: .bold)
-        drawTaskCard("Store chat", "Customer support", x: ix, y: iy + 75, accent: color(0x56A8C7))
-        drawTaskCard("Request history", "Consent-based records", x: ix + 278, y: iy + 75, accent: color(0xA16BB1))
-        drawPrivacyList(x: ix, y: iy + 280, width: 830, accent: scene.accent)
+        if scene.kicker.hasPrefix("CUSTOMER") {
+            drawText("Your requests and bill", in: CGRect(x: ix, y: iy, width: 700, height: 35), size: 23, color: color(0x253B30), weight: .bold)
+            drawLine([(ix + 80, iy + 160), (ix + 415, iy + 160), (ix + 750, iy + 160)], color: color(0xDCE8DF), width: 8)
+            let steps = [("1", "Sent"), ("2", "Store checks"), ("3", "Reply")]
+            for (index, item) in steps.enumerated() {
+                let cx = ix + 80 + CGFloat(index) * 335
+                drawCircle(cx - 29, iy + 131, 58, scene.accent.withAlphaComponent(index == 1 ? 0.32 : 0.17))
+                drawText(item.0, in: CGRect(x: cx - 18, y: iy + 147, width: 36, height: 25), size: 18, color: color(0x286D4F), weight: .bold, alignment: .center)
+                drawText(item.1, in: CGRect(x: cx - 110, y: iy + 208, width: 220, height: 35), size: 16, color: color(0x34483D), weight: .bold, alignment: .center)
+            }
+            drawTag("DOWNLOAD A BILL IF THE STORE PREPARES ONE", x: ix + 100, y: iy + 300, width: 620, accent: color(0x39885F))
+        } else {
+            drawText("Customer chat and owner records", in: CGRect(x: ix, y: iy, width: 760, height: 35), size: 23, color: color(0x253B30), weight: .bold)
+            drawTaskCard("Customer chat", "Store team answers messages", x: ix, y: iy + 70, accent: color(0x56A8C7))
+            drawTaskCard("Customer history", "Owner-only, with consent", x: ix + 278, y: iy + 70, accent: color(0xA16BB1))
+            drawPrivacyList(x: ix, y: iy + 240, width: 830, accent: scene.accent)
+        }
     case .team:
         drawText("Owner-controlled staff access", in: CGRect(x: ix, y: iy, width: 760, height: 35), size: 23, color: color(0x253B30), weight: .bold)
         drawRoleCard("Inventory access", "Overview · Inventory · Out of stock", x: ix, y: iy + 90, accent: color(0x56A8C7))
-        drawRoleCard("Sales entry", "Current non-prescription items", x: ix + 440, y: iy + 90, accent: color(0x68A982))
+        drawRoleCard("Sales entry", "Current non-prescription items", x: ix + 440, y: iy + 90, accent: color(0x8B5470))
         drawTag("OWNER-ONLY DATA STAYS RESTRICTED", x: ix + 190, y: iy + 360, width: 450, accent: color(0xA16A28))
     case .orderDesk:
         drawText("A focused, local-only queue", in: CGRect(x: ix, y: iy, width: 700, height: 35), size: 23, color: color(0x253B30), weight: .bold)
@@ -321,20 +429,27 @@ func drawMockWindow(_ scene: DemoScene, progress: Double) {
         drawSearchBar(x: ix, y: iy + 280, width: 530, placeholder: "Search and filter requests")
         drawTag("NO AI REQUESTS", x: ix + 570, y: iy + 280, width: 240, accent: color(0x39885F))
     case .intelligence:
-        drawText("A narrow, transparent AI boundary", in: CGRect(x: ix, y: iy, width: 790, height: 35), size: 23, color: color(0x253B30), weight: .bold)
-        drawRoleCard("Customer opt-in", "Optional matching", x: ix, y: iy + 95, accent: color(0x56A8C7))
-        drawRoleCard("Public catalog", "Allowlisted store items", x: ix + 440, y: iy + 95, accent: color(0x68A982))
-        drawTag("FIXED SUPPORT REPLIES · NOT MEDICAL ADVICE", x: ix + 126, y: iy + 365, width: 580, accent: color(0x805BBA))
+        if scene.kicker.hasPrefix("CUSTOMER") {
+            drawText("Optional help for searching", in: CGRect(x: ix, y: iy, width: 790, height: 35), size: 23, color: color(0x253B30), weight: .bold)
+            drawRoleCard("You choose", "Turn search help on or off", x: ix, y: iy + 82, accent: color(0x56A8C7))
+            drawRoleCard("Listed items only", "No replacement suggestions", x: ix + 440, y: iy + 82, accent: color(0x68A982))
+            drawTag("NOT FOR DIAGNOSIS OR TREATMENT", x: ix + 145, y: iy + 355, width: 540, accent: color(0x805BBA))
+        } else {
+            drawText("Simple store reminders", in: CGRect(x: ix, y: iy, width: 790, height: 35), size: 23, color: color(0x253B30), weight: .bold)
+            drawRoleCard("Low stock", "See items that may need checking", x: ix, y: iy + 82, accent: color(0x56A8C7))
+            drawRoleCard("Expiry dates", "Review dates and product details", x: ix + 440, y: iy + 82, accent: color(0x68A982))
+            drawTag("NO DIAGNOSIS · NO MEDICINE RECOMMENDATIONS", x: ix + 100, y: iy + 355, width: 630, accent: color(0x805BBA))
+        }
     case .connections:
-        drawText("Tools that help teams stay organized", in: CGRect(x: ix, y: iy, width: 790, height: 35), size: 23, color: color(0x253B30), weight: .bold)
-        drawTaskCard("Public supplier search", "Links open external search pages", x: ix, y: iy + 80, accent: color(0x56A8C7))
+        drawText("Notes, supplier links, and display", in: CGRect(x: ix, y: iy, width: 790, height: 35), size: 23, color: color(0x253B30), weight: .bold)
+        drawTaskCard("New medicines", "Save ideas to review later", x: ix, y: iy + 80, accent: color(0x56A8C7))
         drawPaletteRow(x: ix, y: iy + 255, accent: scene.accent)
     case .launch:
-        drawText("Before any real customer data", in: CGRect(x: ix, y: iy, width: 790, height: 35), size: 23, color: color(0x253B30), weight: .bold)
-        drawTaskCard("Demo build", "Synthetic data only", x: ix, y: iy + 80, accent: color(0x56A8C7))
-        drawTaskCard("Not connected", "No payment or delivery", x: ix + 278, y: iy + 80, accent: color(0xD29A55))
-        drawTaskCard("Review required", "Cloud · security · compliance", x: ix + 556, y: iy + 80, accent: color(0xB96A74))
-        drawTag("VERIFY LAUNCH READINESS BEFORE GO-LIVE", x: ix + 165, y: iy + 315, width: 500, accent: scene.accent)
+        drawText("Before you act, check with the pharmacy", in: CGRect(x: ix, y: iy, width: 790, height: 35), size: 23, color: color(0x253B30), weight: .bold)
+        drawTaskCard("Exact medicine", "Check name and strength", x: ix, y: iy + 80, accent: color(0x56A8C7))
+        drawTaskCard("Price and stock", "Ask the pharmacy to confirm", x: ix + 278, y: iy + 80, accent: color(0xD29A55))
+        drawTaskCard("Prescription", "Pharmacist reviews the request", x: ix + 556, y: iy + 80, accent: color(0xB96A74))
+        drawTag("THE PHARMACIST MAKES THE DECISION", x: ix + 165, y: iy + 315, width: 500, accent: scene.accent)
     }
 }
 
@@ -436,11 +551,103 @@ func drawRoleCard(_ title: String, _ detail: String, x: CGFloat, y: CGFloat, acc
 
 func drawPaletteRow(x: CGFloat, y: CGFloat, accent: NSColor) {
     drawText("LIGHT / DARK · COLOR PALETTES", in: CGRect(x: x, y: y, width: 500, height: 24), size: 13, color: color(0x718078), weight: .bold)
-    let colors = [color(0x41865D), color(0x3283A8), color(0xA64E77), color(0xAD7428)]
+    let colors = [color(0x4B8567), color(0x397AA0), color(0xA65378), color(0xB57B35)]
     for (index, swatch) in colors.enumerated() {
-        roundedRect(CGRect(x: x + CGFloat(index) * 82, y: y + 42, width: 62, height: 62), radius: 18, fill: swatch)
+        roundedRect(
+            CGRect(x: x + CGFloat(index) * 82, y: y + 42, width: 62, height: 62),
+            radius: 18,
+            fill: swatch,
+            stroke: index == 2 ? color(0x57253F) : nil,
+            lineWidth: 3
+        )
     }
     drawTag("RESPONSIVE WEB", x: x + 400, y: y + 45, width: 270, accent: accent)
+}
+
+func drawGuideAvatar(x: CGFloat, y: CGFloat, size: CGFloat, progress: Double) {
+    let skin = color(0xF1C5AD)
+    let hair = color(0x372434)
+    roundedRect(
+        CGRect(x: x + size * 0.11, y: y + size * 0.68, width: size * 0.78, height: size * 0.34),
+        radius: size * 0.2,
+        fill: color(0xA65378)
+    )
+    drawCircle(x + size * 0.18, y + size * 0.04, size * 0.64, hair)
+    drawCircle(x + size * 0.27, y + size * 0.18, size * 0.46, skin)
+    drawCircle(x + size * 0.39, y + size * 0.39, size * 0.045, hair)
+    drawCircle(x + size * 0.57, y + size * 0.39, size * 0.045, hair)
+    drawLine(
+        [(x + size * 0.47, y + size * 0.43), (x + size * 0.45, y + size * 0.52)],
+        color: color(0xB47767),
+        width: max(1.5, size * 0.012)
+    )
+    let mouthHeight = size * (0.025 + 0.055 * abs(sin(progress * .pi * 10)))
+    color(0x8B3E5D).setFill()
+    NSBezierPath(ovalIn: CGRect(x: x + size * 0.43, y: y + size * 0.56, width: size * 0.15, height: mouthHeight)).fill()
+}
+
+func drawLandscapeScene(
+    _ scene: DemoScene,
+    index: Int,
+    progress: Double,
+    globalProgress: Double,
+    context: CGContext
+) {
+    let bounds = CGRect(x: 0, y: 0, width: width, height: height)
+    NSGradient(starting: color(0x241824), ending: color(0x55283F))?.draw(in: bounds, angle: -45)
+    drawCircle(1690, -230, 760, scene.accent.withAlphaComponent(0.16))
+    drawCircle(-320, 800, 720, color(0xA65378, alpha: 0.13))
+
+    let fade = min(1, progress * 18 + 0.08)
+    context.saveGState()
+    context.setAlpha(fade)
+    let slide = CGFloat((1 - fade) * 24)
+
+    roundedRect(CGRect(x: 76 + slide, y: 44, width: 58, height: 58), radius: 17, fill: color(0x5C2D49))
+    drawText("V", in: CGRect(x: 76 + slide, y: 56, width: 58, height: 42), size: 31, color: color(0xF3C1D5), weight: .bold, alignment: .center)
+    drawText("VENKATESWARA", in: CGRect(x: 151 + slide, y: 47, width: 310, height: 28), size: 19, color: color(0xFFF7FB), weight: .bold)
+    drawText("MEDICAL STORE", in: CGRect(x: 151 + slide, y: 75, width: 260, height: 22), size: 13, color: color(0xD7B8C8), weight: .bold)
+    drawTag("BERRY THEME · VOICE GUIDE", x: 1510, y: 55, width: 330, accent: color(0xF0B5CD))
+
+    drawText(scene.kicker, in: CGRect(x: 78 + slide, y: 128, width: 1050, height: 30), size: 17, color: color(0xF0B5CD), weight: .bold)
+    drawText(scene.title, in: CGRect(x: 76 + slide, y: 164, width: 1060, height: 78), size: 54, color: color(0xFFF7FB), weight: .bold, lineSpacing: 0)
+
+    let applicationScene = DemoScene(
+        kicker: scene.kicker,
+        title: scene.title,
+        narration: scene.narration,
+        visual: scene.visual,
+        accent: color(0xA65378)
+    )
+    context.saveGState()
+    context.translateBy(x: 15, y: -440)
+    context.scaleBy(x: 1, y: 1)
+    drawMockWindow(applicationScene, progress: progress)
+    context.restoreGState()
+
+    roundedRect(CGRect(x: 1190, y: 250, width: 650, height: 640), radius: 38, fill: color(0x48263B), stroke: color(0xD77EA4, alpha: 0.6), lineWidth: 2)
+    drawTag("YOUR FRIENDLY GUIDE", x: 1348, y: 279, width: 334, accent: color(0xF0B5CD))
+    drawGuideAvatar(x: 1395, y: 355, size: 240, progress: progress)
+    drawText(
+        "Explaining each page, one step at a time.",
+        in: CGRect(x: 1260, y: 647, width: 510, height: 92),
+        size: 26,
+        color: color(0xFFF7FB),
+        weight: .bold,
+        alignment: .center,
+        lineSpacing: 6
+    )
+    drawText("Customer view  ·  Store view  ·  Safety first", in: CGRect(x: 1260, y: 769, width: 510, height: 30), size: 16, color: color(0xE1C5D2), alignment: .center)
+
+    roundedRect(CGRect(x: 72, y: 918, width: 1776, height: 128), radius: 24, fill: color(0x321D2D), stroke: color(0xD77EA4, alpha: 0.55), lineWidth: 1.5)
+    drawText("LISTEN · READ · FOLLOW EACH STEP", in: CGRect(x: 102, y: 934, width: 600, height: 20), size: 13, color: color(0xF0B5CD), weight: .bold)
+    drawText(scene.narration, in: CGRect(x: 102, y: 964, width: 1715, height: 70), size: 24, color: color(0xFFF7FB), lineSpacing: 4)
+
+    drawText("CUSTOMER AND STORE PAGES · EXPLAINED STEP BY STEP", in: CGRect(x: 76, y: 1052, width: 850, height: 20), size: 12, color: color(0xE1C5D2), weight: .bold)
+    drawText(String(format: "%02d", index + 1), in: CGRect(x: 1770, y: 1050, width: 70, height: 22), size: 14, color: color(0xF0B5CD), weight: .bold, alignment: .right)
+    roundedRect(CGRect(x: 76, y: 1078, width: 1768, height: 6), radius: 3, fill: color(0x5A3A4B))
+    roundedRect(CGRect(x: 76, y: 1078, width: max(6, 1768 * CGFloat(globalProgress)), height: 6), radius: 3, fill: color(0xD77EA4))
+    context.restoreGState()
 }
 
 func drawScene(_ scene: DemoScene, index: Int, progress: Double, globalProgress: Double, pixelBuffer: CVPixelBuffer) throws {
@@ -471,35 +678,54 @@ func drawScene(_ scene: DemoScene, index: Int, progress: Double, globalProgress:
         NSGraphicsContext.current = nil
     }
 
+    let themedScene = DemoScene(
+        kicker: scene.kicker,
+        title: scene.title,
+        narration: scene.narration,
+        visual: scene.visual,
+        accent: color(0xD77EA4)
+    )
+    if isLandscape {
+        drawLandscapeScene(themedScene, index: index, progress: progress, globalProgress: globalProgress, context: context)
+        return
+    }
+
     let bounds = CGRect(x: 0, y: 0, width: width, height: height)
-    color(0x101916).setFill()
-    NSBezierPath(rect: bounds).fill()
-    drawCircle(760, -160, 620, scene.accent.withAlphaComponent(0.09))
-    drawCircle(-300, 1120, 620, color(0x2B8960, alpha: 0.07))
+    NSGradient(starting: color(0x241824), ending: color(0x55283F))?.draw(in: bounds, angle: -45)
+    drawCircle(760, -160, 620, themedScene.accent.withAlphaComponent(0.16))
+    drawCircle(-300, 1120, 620, color(0xA65378, alpha: 0.12))
 
     let fade = min(1, progress * 18 + 0.08)
     context.saveGState()
     context.setAlpha(fade)
     let slide = CGFloat((1 - fade) * 38)
 
-    roundedRect(CGRect(x: 72 + slide, y: 62, width: 54, height: 54), radius: 16, fill: color(0x203D2E))
-    drawText("V", in: CGRect(x: 72 + slide, y: 73, width: 54, height: 40), size: 30, color: color(0x92E5B2), weight: .bold, alignment: .center)
-    drawText("VENKATESWARA", in: CGRect(x: 145 + slide, y: 63, width: 300, height: 28), size: 18, color: color(0xF2F7F3), weight: .bold)
-    drawText("MEDICAL STORE", in: CGRect(x: 145 + slide, y: 91, width: 250, height: 22), size: 12, color: color(0xAABBB0), weight: .bold)
-    drawTag("PRODUCT WALKTHROUGH", x: 694, y: 69, width: 314, accent: scene.accent)
+    roundedRect(CGRect(x: 72 + slide, y: 62, width: 54, height: 54), radius: 16, fill: color(0x5C2D49))
+    drawText("V", in: CGRect(x: 72 + slide, y: 73, width: 54, height: 40), size: 30, color: color(0xF3C1D5), weight: .bold, alignment: .center)
+    drawText("VENKATESWARA", in: CGRect(x: 145 + slide, y: 63, width: 300, height: 28), size: 18, color: color(0xFFF7FB), weight: .bold)
+    drawText("MEDICAL STORE", in: CGRect(x: 145 + slide, y: 91, width: 250, height: 22), size: 12, color: color(0xD7B8C8), weight: .bold)
+    drawTag("PLAIN-LANGUAGE GUIDE", x: 675, y: 69, width: 220, accent: color(0xF0B5CD))
+    drawGuideAvatar(x: 914, y: 50, size: 92, progress: progress)
 
-    drawText(scene.kicker, in: CGRect(x: 76 + slide, y: 232, width: 880, height: 30), size: 16, color: scene.accent, weight: .bold)
-    drawText(scene.title, in: CGRect(x: 72 + slide, y: 276, width: 930, height: 206), size: 64, color: color(0xF3F7F3), weight: .bold, lineSpacing: 0)
-    drawMockWindow(scene, progress: progress)
+    drawText(themedScene.kicker, in: CGRect(x: 76 + slide, y: 232, width: 880, height: 30), size: 16, color: color(0xF0B5CD), weight: .bold)
+    drawText(themedScene.title, in: CGRect(x: 72 + slide, y: 276, width: 930, height: 206), size: 64, color: color(0xFFF7FB), weight: .bold, lineSpacing: 0)
+    let applicationScene = DemoScene(
+        kicker: themedScene.kicker,
+        title: themedScene.title,
+        narration: themedScene.narration,
+        visual: themedScene.visual,
+        accent: color(0xA65378)
+    )
+    drawMockWindow(applicationScene, progress: progress)
 
-    roundedRect(CGRect(x: 72, y: 1390, width: 936, height: 350), radius: 26, fill: color(0x1B2923), stroke: color(0x30443A), lineWidth: 1.5)
-    drawText("THE WALKTHROUGH", in: CGRect(x: 104, y: 1422, width: 400, height: 22), size: 12, color: color(0x9FB1A5), weight: .bold)
-    drawText(scene.narration, in: CGRect(x: 104, y: 1464, width: 868, height: 245), size: 25, color: color(0xF2F6F2), lineSpacing: 8)
+    roundedRect(CGRect(x: 72, y: 1390, width: 936, height: 350), radius: 26, fill: color(0x321D2D), stroke: themedScene.accent.withAlphaComponent(0.5), lineWidth: 1.5)
+    drawText("LISTEN · READ · FOLLOW EACH STEP", in: CGRect(x: 104, y: 1422, width: 600, height: 22), size: 13, color: color(0xF0B5CD), weight: .bold)
+    drawText(themedScene.narration, in: CGRect(x: 104, y: 1464, width: 868, height: 245), size: 27, color: color(0xFFF7FB), lineSpacing: 8)
 
-    drawText("DEMO BUILD · SYNTHETIC VISUALS · NOT A LIVE PHARMACY SERVICE", in: CGRect(x: 76, y: 1780, width: 850, height: 25), size: 12, color: color(0x9AABA0), weight: .bold)
+    drawText("CUSTOMER AND STORE PAGES · EXPLAINED STEP BY STEP", in: CGRect(x: 76, y: 1780, width: 850, height: 25), size: 12, color: color(0xE1C5D2), weight: .bold)
     roundedRect(CGRect(x: 76, y: 1840, width: 928, height: 8), radius: 4, fill: color(0x28372F))
-    roundedRect(CGRect(x: 76, y: 1840, width: max(8, 928 * CGFloat(globalProgress)), height: 8), radius: 4, fill: scene.accent)
-    drawText(String(format: "%02d", index + 1), in: CGRect(x: 936, y: 1780, width: 68, height: 24), size: 14, color: scene.accent, weight: .bold, alignment: .right)
+    roundedRect(CGRect(x: 76, y: 1840, width: max(8, 928 * CGFloat(globalProgress)), height: 8), radius: 4, fill: color(0xD77EA4))
+    drawText(String(format: "%02d", index + 1), in: CGRect(x: 936, y: 1780, width: 68, height: 24), size: 14, color: color(0xF0B5CD), weight: .bold, alignment: .right)
     context.restoreGState()
 }
 
@@ -628,6 +854,19 @@ func writeSubtitles(timings: [SceneTiming], output: URL) throws {
     try entries.joined(separator: "\n\n").write(to: output, atomically: true, encoding: .utf8)
 }
 
+func writeWebVTT(timings: [SceneTiming], output: URL) throws {
+    var cursor = 0.0
+    var entries = ["WEBVTT", ""]
+    for (index, timing) in timings.enumerated() {
+        let end = cursor + timing.voiceDuration
+        let startTimestamp = formatTimestamp(cursor).replacingOccurrences(of: ",", with: ".")
+        let endTimestamp = formatTimestamp(end).replacingOccurrences(of: ",", with: ".")
+        entries.append("\(index + 1)\n\(startTimestamp) --> \(endTimestamp)\n\(scenes[index].narration)")
+        cursor += timing.videoDuration
+    }
+    try entries.joined(separator: "\n\n").write(to: output, atomically: true, encoding: .utf8)
+}
+
 do {
     try FileManager.default.createDirectory(at: outputFolder, withIntermediateDirectories: true)
     try FileManager.default.createDirectory(at: tempFolder, withIntermediateDirectories: true)
@@ -649,9 +888,11 @@ do {
 
     try renderSilentVideo(timings: timings, audioURLs: audioURLs, output: outputURL)
     try writeSubtitles(timings: timings, output: subtitlesURL)
+    try writeWebVTT(timings: timings, output: webVTTURL)
     print("Created \(outputURL.path)")
     print("Created \(subtitlesURL.path)")
-    print(String(format: "Duration: %.1f seconds · 1080×1920 · H.264 + local English voiceover", cursor))
+    print("Created \(webVTTURL.path)")
+    print(String(format: "Duration: %.1f seconds · %d×%d · H.264 + local English voiceover", cursor, width, height))
 } catch {
     let details = error as NSError
     fputs("Demo video generation failed: \(details.domain) \(details.code) \(details.userInfo)\n", stderr)

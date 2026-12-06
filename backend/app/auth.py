@@ -50,6 +50,42 @@ def verify_id_token(token: str) -> dict[str, Any]:
     )
 
 
+def _advanced_security_mfa_required(role: str) -> bool:
+    if os.environ.get("FEATURE_ADVANCED_SECURITY", "false").strip().casefold() not in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }:
+        return False
+    if os.environ.get("ADVANCED_SECURITY_REQUIRE_MFA", "false").strip().casefold() not in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }:
+        return False
+    configured_roles = {
+        value.strip().casefold()
+        for value in os.environ.get(
+            "ADVANCED_SECURITY_MFA_ROLES",
+            "owner,staff",
+        ).split(",")
+        if value.strip()
+    }
+    return role in configured_roles
+
+
+def _mfa_claim_present(claims: dict[str, Any]) -> bool:
+    firebase_claims = claims.get("firebase")
+    if not isinstance(firebase_claims, dict):
+        return False
+    return bool(
+        firebase_claims.get("sign_in_second_factor")
+        or firebase_claims.get("second_factor_identifier")
+    )
+
+
 def _local_development_user(token: str) -> AuthenticatedUser | None:
     if (
         os.environ.get("APP_ENV", "production").strip().casefold() != "development"
@@ -132,6 +168,11 @@ def _get_authenticated_user(
         store_uid = actor_uid
     else:
         raise HTTPException(status_code=403, detail="This account is not authorized for store access.")
+    if _advanced_security_mfa_required(role) and not _mfa_claim_present(claims):
+        raise HTTPException(
+            status_code=403,
+            detail="Multi-factor authentication is required for this privileged account.",
+        )
     return AuthenticatedUser(
         uid=store_uid,
         email=str(claims.get("email", "")),

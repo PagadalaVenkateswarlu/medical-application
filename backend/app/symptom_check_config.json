@@ -1,0 +1,35 @@
+{
+  "emergency_words": [
+    "chest pain",
+    "trouble breathing",
+    "sudden weakness",
+    "severe bleeding"
+  ],
+  "questions": [
+    {
+      "id": "main_symptom",
+      "prompt": "What is the main concern?",
+      "options": ["Cold or cough", "Headache", "Pain or injury", "Digestive discomfort", "Other"]
+    },
+    {
+      "id": "severity",
+      "prompt": "How severe is it right now?",
+      "options": ["Mild", "Moderate", "Severe"]
+    },
+    {
+      "id": "duration",
+      "prompt": "How long has it been present?",
+      "options": ["Less than a day", "1 to 3 days", "More than 3 days"]
+    },
+    {
+      "id": "other_warning",
+      "prompt": "Are any of these present?",
+      "options": ["None", "Fever", "New confusion", "Persistent vomiting"]
+    },
+    {
+      "id": "support",
+      "prompt": "What would you like next?",
+      "options": ["See self-care information", "Talk to a pharmacist", "Book a doctor"]
+    }
+  ]
+}

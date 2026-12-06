@@ -12,6 +12,7 @@ from app.models import (
     Customer,
     OnlineOrder,
     PrivacySettings,
+    PrescriptionScan,
     Purchase,
     Sale,
     StoreChatMessage,
@@ -24,8 +25,31 @@ def run_retention() -> dict[str, int]:
     transactions_deleted = 0
     order_requests_deleted = 0
     chat_messages_deleted = 0
+    prescription_assets_deleted = 0
 
     with SessionLocal.begin() as db:
+        expired_prescriptions = db.scalars(
+            select(PrescriptionScan)
+            .where(PrescriptionScan.expires_at <= now)
+            .with_for_update()
+        ).all()
+        for scan in expired_prescriptions:
+            if scan.order_id is None:
+                db.delete(scan)
+            else:
+                scan.encrypted_image = None
+                scan.review_status = "expired"
+            db.add(
+                AuditEvent(
+                    owner_id=scan.owner_id,
+                    actor_id="system:retention",
+                    event_type="retention.prescription_assets_deleted",
+                    collection="prescription_scans",
+                    record_count=1,
+                )
+            )
+            prescription_assets_deleted += 1
+
         settings_rows = db.scalars(select(PrivacySettings)).all()
         for settings in settings_rows:
             owner_id = settings.owner_id
@@ -125,6 +149,7 @@ def run_retention() -> dict[str, int]:
         "transactions_deleted": transactions_deleted,
         "order_requests_deleted": order_requests_deleted,
         "chat_messages_deleted": chat_messages_deleted,
+        "prescription_assets_deleted": prescription_assets_deleted,
     }
 
 

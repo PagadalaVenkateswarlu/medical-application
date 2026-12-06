@@ -1,5 +1,5 @@
-# Deliberately scaled to zero: run and review the schema migration, database
-# grants/RLS, Identity Platform settings, and staging checks before scaling up.
+# Apply only after the schema migration, database grants/RLS, and staging checks
+# have succeeded.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -9,7 +9,7 @@ metadata:
     app.kubernetes.io/name: api
     app.kubernetes.io/part-of: medicine-application
 spec:
-  replicas: 0
+  replicas: 1
   selector:
     matchLabels:
       app.kubernetes.io/name: api
@@ -39,6 +39,8 @@ spec:
               value: /var/run/secrets/database/db-password
             - name: SENDGRID_API_KEY_FILE
               value: /var/run/secrets/database/sendgrid-api-key
+            - name: PRESCRIPTION_ENCRYPTION_KEY_FILE
+              value: /var/run/secrets/database/prescription-encryption-keyring.json
           ports:
             - name: http
               containerPort: 8000

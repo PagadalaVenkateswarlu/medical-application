@@ -11,6 +11,7 @@ RUN pip install --no-cache-dir --requirement requirements.txt
 COPY app ./app
 COPY alembic.ini ./alembic.ini
 COPY migrations ./migrations
+COPY prompts ./prompts
 
 USER 10001:10001
 EXPOSE 8000

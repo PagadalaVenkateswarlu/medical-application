@@ -1,47 +1,83 @@
 1
-00:00:00,000 --> 00:00:11,577
-Meet Venkateswara Medical Store: a responsive marketplace for nearby pharmacy discovery, plus a workspace for store owners and staff. This is a product walkthrough using demonstration data.
+00:00:00,000 --> 00:00:12,029
+Need to find a medicine nearby? This guide shows you how to look for a pharmacy, send a request, and check the reply. Then we will show the pages shop owners and staff use each day.
 
 2
-00:00:11,727 --> 00:00:23,462
-Customers begin with a place: current location, map selection, or a city or locality. Nearby search is limited to twenty-five kilometers, so customers can explore participating stores in their area.
+00:00:12,579 --> 00:00:31,541
+A useful difference is that the journey does not stop at search. Customers can ask a pharmacy to check an item, chat with the shop, and follow the reply. The pharmacy manages its own listings and stock. Owners choose staff access. Optional AI only helps with listed items and store questions, never treatment.
 
 3
-00:00:23,612 --> 00:00:36,537
-Browse each store's public medicine listings and availability. Search suggestions help find listed products; they are not substitutions or medical advice. Confirm the exact name and strength directly with the pharmacy.
+00:00:32,091 --> 00:00:45,135
+Tap your current location, choose a point on the map, or type your town or area. Nearby search looks for local pharmacies within about twenty-five kilometres. If location does not work, type your area instead.
 
 4
-00:00:36,687 --> 00:00:54,698
-If an item isn't listed, a customer can send a consented sourcing request to a selected pharmacy, with quantity, a search screenshot, and delivery details. Customers can review request status and download a manually prepared bill. There is no online payment or delivery service in this release.
+00:00:45,685 --> 00:00:58,874
+Type the name in the search box. Suggestions come from items local pharmacies show in the app. Tap the name you mean. A spelling suggestion only helps with typing. It does not mean a different medicine is a replacement.
 
 5
-00:00:54,848 --> 00:01:13,143
-Store owners manage public shop details and map coordinates in Profile. Inventory tracks medicine records and stock, with public listings controlled by the store. Low-stock and expiry observations help the team organize work. Owners can also enter source-linked, pharmacist-reviewed leaflet summaries.
+00:00:59,424 --> 00:01:12,354
+If you switch it on, the AI computer helper can match your words to medicines a pharmacy shows, or answer basic store questions. It cannot tell you what medicine to take, suggest a replacement, or give a dose.
 
 6
-00:01:13,293 --> 00:01:24,858
-Record sales and purchases, prepare printable bills, and review activity through calendar and reports. The overview brings sales, stock, low-stock reminders, and activity into one place.
+00:01:12,904 --> 00:01:27,351
+The list shows local pharmacies that use the app and the items they show. Open a pharmacy to see its details, prices, and contact options. Items can sell out, so ask the pharmacy to confirm the exact name, strength, and price.
 
 7
-00:01:25,008 --> 00:01:43,917
-Customers can chat with participating stores, review their own requests and statuses, and download an electronic bill when the pharmacy has prepared one. Owner-only customer history is based on consented sale details. Privacy tools support customer exports, verified erasure requests, and audit history.
+00:01:27,901 --> 00:01:47,312
+Choose a pharmacy, choose an item and how many you need, then sign in to send your request. Add the contact or address details the form asks for, and agree before sharing them. You can look around without an account, but need one to send a request. The pharmacy checks the item and price before saying yes.
 
 8
-00:01:44,067 --> 00:01:55,020
-Owners invite staff and grant specific inventory or non-prescription sales access. Customer details, bills, reports, privacy tools, and team administration remain owner-only.
+00:01:47,862 --> 00:02:01,454
+Cannot find an item? Ask a pharmacy to look for it. Type the name and how many you need. You may add a picture of your search. The pharmacy must check if it can get the item. Sending this request does not mean it is available.
 
 9
-00:01:55,170 --> 00:02:12,353
-Order requests remain human-controlled. Owners can sort, search and filter the inbox, see age and review status, and copy static response drafts. No order data is sent to an AI service by these local tools. Prescription-required requests need responsible pharmacist review.
+00:02:02,004 --> 00:02:16,430
+Sign in and open Your Requests to see the pharmacy's updates. Open a request for more details. If the pharmacy makes a bill, you can download it here. The app does not take online payment, hold items, or arrange delivery.
 
 10
-00:02:12,503 --> 00:02:26,966
-Optional, customer-opt-in AI matching is limited to public catalog names and safe store-support intents, with fixed server-built replies. Operational insights are deterministic. No diagnosis, treatment, dose, or medicine recommendations.
+00:02:16,980 --> 00:02:34,161
+Create an account with your email and check your email to finish signing up. If you forget your password, use Forgot Password. Then you can message a pharmacy about items, price, or shop details. Some basic questions may get an automatic reply. Chat is not for health advice.
 
 11
-00:02:27,116 --> 00:02:37,241
-Supplier connections open public searches, not live ordering or verified stock. Choose light or dark mode and a color palette across responsive phone and desktop layouts.
+00:02:34,711 --> 00:02:48,998
+The store owner and staff sign in to reach Overview, the shop's home page. It puts today's recorded sales, items in stock, and items needing attention in one place. Tap a number or button to open the page for that job.
 
 12
-00:02:37,391 --> 00:02:58,238
-This is a demo and deployment scaffold, not a production-ready service. Live identity and cloud setup, pharmacy verification, payment, delivery, independent security testing, and qualified regulatory and privacy review are not included. Use synthetic data only. Venkateswara Medical Store: clearer workflows, with people making the decisions.
+00:02:49,548 --> 00:03:01,439
+Profile is the shop's page that customers can see. The owner can change the shop name, address, phone, area, and map location. Customers use these details to find and contact the pharmacy.
+
+13
+00:03:01,989 --> 00:03:17,795
+Inventory is the shop's medicine list. Add or change the name, brand, price, number of items, and expiry date. Choose which items customers can see. The owner can add medicine label information for review. Out of Stock shows items with none left.
+
+14
+00:03:18,345 --> 00:03:32,640
+In Sales, record what the shop sells. In Purchases, record new items the shop receives. This helps keep the shelf count right. Bills lets the owner find a past sale and print a receipt. Staff cannot open the owner's bills.
+
+15
+00:03:33,190 --> 00:03:46,894
+Calendar shows shop activity by day. Reports compare sales and purchases over time. Notifications show reminders and updates. Use these pages to look back at the shop's work. They cannot promise what will sell tomorrow.
+
+16
+00:03:47,444 --> 00:04:02,718
+Online Orders is where customer requests arrive. Find a request, open it, and update its status after checking it. Confirm only after checking the item and price. A pharmacist must review medicines that need a doctor's prescription.
+
+17
+00:04:03,268 --> 00:04:19,258
+Customer Chat is where the shop answers messages. A basic automatic reply may help with listed items and prices. Customer History helps the owner find an old sale, but only when the customer agreed to save their details. It is not a health record.
+
+18
+00:04:19,808 --> 00:04:33,253
+The owner can invite a worker and choose which pages they may use. A worker may be allowed to check items or record some sales. Only the owner can open bills, customer history, reports, privacy tools, and team settings.
+
+19
+00:04:33,803 --> 00:04:48,259
+New Medicines is a place to save product names to look at later. Connections opens supplier websites or searches, but does not check live stock or place an order. You can change the screen between light and dark and pick a colour theme.
+
+20
+00:04:48,809 --> 00:05:09,649
+AI Insights shows shop reminders, such as items running low or nearing expiry. It does not choose medicines or give health advice. Privacy and Data lets the owner download customer information, handle checked requests to delete it, and review a history of changes. Save contact details only with the customer's agreement.
+
+21
+00:05:10,199 --> 00:05:27,489
+This app helps people find a pharmacy and helps a shop organize its work. It does not tell you how to treat an illness, take online payment, or arrange delivery. Always ask the pharmacy to confirm the exact medicine, price, and whether a doctor's prescription is needed.

@@ -20,11 +20,13 @@ from pydantic import ValidationError
 from app.auth import AuthenticatedUser, get_current_user, get_verified_user, require_customer, require_owner
 from app.database import get_tenant_db
 from app.main import (
+    CustomerChatInput,
     PublicCatalogSearchInput,
     CustomerRequestInput,
     NearbyCatalogSearchInput,
     MedicineLabelInformationInput,
     OrderStatusInput,
+    PrescriptionReviewDecisionInput,
     PrivacySettingsInput,
     PublicOrderInput,
     PublicMedicineSuggestionsInput,
@@ -41,8 +43,10 @@ from app.main import (
     _is_medical_advice_request,
     _is_medical_advice_request,
     _rank_public_medicine_suggestions,
+    _store_support_intent,
     get_public_catalog,
     get_nearby_public_catalog,
+    send_customer_chat,
     _haversine_km,
     get_store_order_screenshot,
     _store_chat_bot_reply,
@@ -195,6 +199,29 @@ class ApiSecurityTests(unittest.TestCase):
         self.assertEqual(user.name, "Store owner")
         self.assertEqual(user.role, "owner")
         self.assertEqual(user.actor_uid, "store-1")
+
+    @patch("app.auth.verify_id_token")
+    def test_mfa_can_be_required_for_privileged_roles_when_enabled(self, verify):
+        verify.return_value = {
+            "uid": "store-1",
+            "email": "owner@example.test",
+            "email_verified": True,
+            "firebase": {"sign_in_provider": "password"},
+        }
+        credentials = HTTPAuthorizationCredentials(
+            scheme="Bearer", credentials="test-token"
+        )
+        with patch.dict(
+            os.environ,
+            {
+                "FEATURE_ADVANCED_SECURITY": "true",
+                "ADVANCED_SECURITY_REQUIRE_MFA": "true",
+                "ADVANCED_SECURITY_MFA_ROLES": "owner,staff",
+            },
+        ):
+            with self.assertRaises(HTTPException) as raised:
+                get_current_user(credentials)
+        self.assertEqual(raised.exception.status_code, 403)
 
     @patch("app.auth.verify_id_token")
     def test_staff_claim_maps_to_store_and_preserves_actor(self, verify):
@@ -833,6 +860,172 @@ class ApiSecurityTests(unittest.TestCase):
         reply = _store_chat_bot_reply("Can you help me?", [])
 
         self.assertIn("store team member", reply)
+
+    def test_store_support_intents_use_fixed_local_phrases(self):
+        self.assertEqual(
+            _store_support_intent("Where are you located?"),
+            "store_location",
+        )
+        self.assertEqual(
+            _store_support_intent("What is your phone number?"),
+            "store_contact",
+        )
+        self.assertEqual(
+            _store_support_intent("How do I place an order?"),
+            "order_process",
+        )
+        self.assertIsNone(_store_support_intent("Can you help me?"))
+
+    @patch("app.main.match_catalog_ids")
+    def test_ai_chat_sends_only_catalog_words_not_the_full_chat(self, match):
+        store = SimpleNamespace(
+            id="store-1",
+            store_name="Matching Pharmacy",
+            store_address="123 Example Road",
+            contact_phone=None,
+            contact_email=None,
+            public_storefront_enabled=True,
+        )
+        medicine = SimpleNamespace(
+            id=5,
+            owner_id="store-1",
+            name="Sample medicine",
+            generic="",
+            brand="",
+            stock=3,
+            price=Decimal("10.00"),
+            prescription_required=False,
+        )
+        db = Mock()
+        db.get.return_value = store
+        db.scalar.return_value = None
+        db.scalars.return_value.all.return_value = [medicine]
+        db.add_all.side_effect = lambda messages: [
+            setattr(message, "created_at", datetime.now(timezone.utc))
+            for message in messages
+        ]
+        match.return_value = {5}
+
+        result = send_customer_chat(
+            CustomerChatInput(
+                store_id="store-1",
+                body="Do you have Sampl medicine? My email is alice@example.test",
+                ai_assist=True,
+            ),
+            user=AuthenticatedUser(
+                uid="customer-1",
+                email="customer@example.test",
+                name=None,
+                actor_uid="customer-1",
+                role="customer",
+            ),
+            db=db,
+        )
+
+        match.assert_called_once_with(
+            "Sampl",
+            [{"id": 5, "name": "Sample medicine", "generic": "", "brand": ""}],
+        )
+        self.assertIn("Sample medicine is currently listed as available", result["bot_message"]["body"])
+
+    @patch("app.main.match_catalog_ids")
+    def test_ai_search_sends_only_retrieved_product_words(self, match):
+        store = SimpleNamespace(
+            id="store-1",
+            store_name="Matching Pharmacy",
+            store_address="123 Example Road",
+            region="Hyderabad",
+            postal_code="500001",
+            contact_phone=None,
+            contact_email=None,
+        )
+        candidate = SimpleNamespace(
+            id=5,
+            owner_id="store-1",
+            name="Sample medicine",
+            generic="",
+            brand="",
+            company="",
+            category="Other",
+            price=Decimal("10.00"),
+            stock=3,
+            prescription_required=False,
+        )
+        db = Mock()
+        db.scalars.side_effect = [
+            Mock(all=Mock(return_value=[store])),
+            Mock(all=Mock(return_value=[])),
+            Mock(all=Mock(return_value=[candidate])),
+        ]
+        match.return_value = {5}
+
+        get_public_catalog(
+            query="I need Sampl medicine for my note",
+            region="Hyderabad",
+            postal_code="500001",
+            ai_assist=True,
+            db=db,
+            user=AuthenticatedUser(
+                uid="customer-1",
+                email="customer@example.test",
+                name=None,
+                actor_uid="customer-1",
+                role="customer",
+            ),
+        )
+
+        match.assert_called_once_with(
+            "Sampl",
+            [{"id": 5, "name": "Sample medicine", "generic": "", "brand": ""}],
+        )
+
+    @patch("app.main.match_catalog_ids")
+    def test_ai_search_does_not_call_vertex_without_a_name_match(self, match):
+        store = SimpleNamespace(
+            id="store-1",
+            store_name="Matching Pharmacy",
+            store_address="123 Example Road",
+            region="Hyderabad",
+            postal_code="500001",
+            contact_phone=None,
+            contact_email=None,
+        )
+        candidate = SimpleNamespace(
+            id=5,
+            owner_id="store-1",
+            name="Amoxicillin 500 mg capsule",
+            generic="Amoxicillin",
+            brand="",
+            company="",
+            category="Other",
+            price=Decimal("10.00"),
+            stock=3,
+            prescription_required=False,
+        )
+        db = Mock()
+        db.scalars.side_effect = [
+            Mock(all=Mock(return_value=[store])),
+            Mock(all=Mock(return_value=[])),
+            Mock(all=Mock(return_value=[candidate])),
+        ]
+
+        result = get_public_catalog(
+            query="Something for my personal note",
+            region="Hyderabad",
+            postal_code="500001",
+            ai_assist=True,
+            db=db,
+            user=AuthenticatedUser(
+                uid="customer-1",
+                email="customer@example.test",
+                name=None,
+                actor_uid="customer-1",
+                role="customer",
+            ),
+        )
+
+        match.assert_not_called()
+        self.assertEqual(result[0]["medicines"], [])
 
     def test_catalog_search_keeps_pharmacies_when_no_medicine_matches(self):
         store = SimpleNamespace(
