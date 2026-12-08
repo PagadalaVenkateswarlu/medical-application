@@ -1,0 +1,509 @@
+<!doctype html>
+<html lang="en-IN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex, nofollow" />
+    <meta name="theme-color" content="#f7f8f6" />
+    <title>Phase 0 Product Prototype - Venkateswara Medical Store</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --brand: #0f766e;
+        --brand-dark: #115e59;
+        --page: #f7f8f6;
+        --surface: #fff;
+        --ink: #1f2d2a;
+        --muted: #4b5d57;
+        --line: #c9d6d0;
+        --soft: #edf5f2;
+        --success: #17663a;
+        --success-bg: #e8f4ec;
+        --warning: #854d0e;
+        --warning-bg: #fff4dc;
+        --error: #a12622;
+        --error-bg: #fff0ef;
+        --info: #1d4ed8;
+        --info-bg: #edf3ff;
+        --radius-sm: 8px;
+        --radius-md: 12px;
+        --radius-lg: 16px;
+        --font: Inter, "Noto Sans", "Noto Sans Telugu", system-ui, sans-serif;
+        font-family: var(--font);
+        color: var(--ink);
+        background: var(--page);
+      }
+
+      * { box-sizing: border-box; }
+      [hidden] { display: none !important; }
+      body { min-width: 320px; min-height: 100vh; margin: 0; line-height: 1.5; }
+      button, input, select { font: inherit; }
+      button { min-height: 48px; cursor: pointer; }
+      button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible {
+        outline: 3px solid var(--brand);
+        outline-offset: 3px;
+      }
+      h1, h2, h3, p { margin-top: 0; }
+      h1 { font-size: clamp(1.6rem, 3vw, 2rem); line-height: 1.2; }
+      h2 { font-size: 1.25rem; line-height: 1.3; }
+      h3 { font-size: 1rem; line-height: 1.4; }
+      p, li { color: var(--muted); }
+      .app { width: min(1120px, 100% - 32px); margin: 0 auto; padding: 20px 0 48px; }
+      .topbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 10px 0 18px; }
+      .brand { display: flex; align-items: center; gap: 10px; font-weight: 750; }
+      .brand-mark { display: grid; width: 42px; height: 42px; place-items: center; border-radius: 12px; background: var(--brand); color: #fff; }
+      .brand small { display: block; color: var(--muted); font-size: .75rem; font-weight: 500; }
+      .demo-banner { padding: 12px 16px; border: 1px solid #d59a39; border-radius: var(--radius-md); background: var(--warning-bg); color: #573500; font-weight: 700; }
+      .screen-nav { display: flex; gap: 8px; overflow-x: auto; margin: 16px 0 22px; padding: 4px 2px 10px; scrollbar-color: var(--line) transparent; }
+      .screen-nav button { flex: 0 0 auto; min-width: 128px; padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface); color: var(--ink); text-align: left; }
+      .screen-nav button[aria-selected="true"] { border-color: var(--brand); background: var(--soft); color: var(--brand-dark); font-weight: 750; }
+      .panel { min-height: 540px; padding: clamp(18px, 4vw, 32px); border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); box-shadow: 0 8px 30px rgb(22 46 39 / 6%); }
+      .panel-header { max-width: 720px; margin-bottom: 24px; }
+      .eyebrow { margin-bottom: 8px; color: var(--brand-dark); font-size: .75rem; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
+      .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+      .grid-three { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+      .card { padding: 18px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface); }
+      .card > :last-child { margin-bottom: 0; }
+      .card-soft { background: var(--soft); }
+      .stack { display: grid; gap: 12px; }
+      .row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+      .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; }
+      .button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 10px 16px; border: 1px solid var(--brand); border-radius: var(--radius-sm); background: var(--brand); color: #fff; font-weight: 750; text-decoration: none; }
+      .button:hover { background: var(--brand-dark); }
+      .button-secondary { border-color: var(--line); background: var(--surface); color: var(--brand-dark); }
+      .button-secondary:hover { background: var(--soft); }
+      .button[disabled] { border-color: var(--line); background: #e7ece9; color: #56645e; cursor: not-allowed; }
+      .field { display: grid; gap: 6px; max-width: 520px; }
+      .field label { font-weight: 700; }
+      .field input, .field select { width: 100%; min-height: 48px; padding: 10px 12px; border: 1px solid #72857d; border-radius: var(--radius-sm); background: var(--surface); color: var(--ink); }
+      .helper { font-size: .875rem; }
+      .chip { display: inline-flex; align-items: center; min-height: 32px; padding: 4px 10px; border-radius: 999px; background: var(--info-bg); color: #173b93; font-size: .8rem; font-weight: 750; }
+      .chip-success { background: var(--success-bg); color: #124d2c; }
+      .chip-warning { background: var(--warning-bg); color: #573500; }
+      .chip-error { background: var(--error-bg); color: #761c18; }
+      .chip-mock { background: #e9e9f8; color: #38346e; }
+      .notice { padding: 12px 14px; border-left: 4px solid var(--brand); border-radius: var(--radius-sm); background: var(--soft); color: var(--ink); }
+      .notice-warning { border-left-color: var(--warning); background: var(--warning-bg); }
+      .notice-error { border-left-color: var(--error); background: var(--error-bg); }
+      .notice p { margin: 4px 0 0; }
+      .price { font-size: 1.25rem; font-weight: 800; }
+      .timeline { display: grid; gap: 0; padding: 0; list-style: none; }
+      .timeline li { position: relative; padding: 0 0 18px 30px; border-left: 2px solid var(--line); }
+      .timeline li::before { position: absolute; top: 2px; left: -7px; width: 12px; height: 12px; border: 2px solid var(--surface); border-radius: 50%; background: var(--brand); content: ""; }
+      .timeline li:last-child { padding-bottom: 0; border-left-color: transparent; }
+      .timeline strong { display: block; color: var(--ink); }
+      .consent-row { display: flex; align-items: flex-start; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+      .consent-row input { width: 20px; height: 20px; margin: 2px 0 0; accent-color: var(--brand); }
+      .bottom-note { margin: 20px 0 0; padding-top: 14px; border-top: 1px solid var(--line); font-size: .875rem; }
+      .toast { position: fixed; right: 16px; bottom: 16px; z-index: 3; max-width: min(420px, calc(100vw - 32px)); padding: 14px 18px; border-radius: var(--radius-md); background: #18332d; color: #fff; box-shadow: 0 8px 30px rgb(0 0 0 / 20%); }
+      .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; clip-path: inset(50%); }
+      @media (max-width: 700px) {
+        .app { width: min(100% - 24px, 1120px); padding-top: 12px; }
+        .topbar { align-items: flex-start; flex-direction: column; }
+        .grid, .grid-three { grid-template-columns: 1fr; }
+        .panel { min-height: 0; }
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          color-scheme: dark;
+          --page: #111a17;
+          --surface: #1a2621;
+          --ink: #edf4ef;
+          --muted: #c0cec5;
+          --line: #4c5d54;
+          --soft: #20362e;
+          --success-bg: #173925;
+          --warning-bg: #422f13;
+          --error-bg: #431e1b;
+          --info-bg: #1b2c4d;
+        }
+        .demo-banner { border-color: #9c7228; background: #3a2a12; color: #ffe4a3; }
+        .chip { background: #1b2c4d; color: #dce7ff; }
+        .chip-success { background: #173925; color: #c4f1d0; }
+        .chip-warning { background: #422f13; color: #ffe4a3; }
+        .chip-error { background: #431e1b; color: #ffd1cf; }
+        .chip-mock { background: #39365e; color: #e6e3ff; }
+        .button-secondary { color: #8ce4d9; }
+        .button[disabled] { background: #303d36; color: #c0cec5; }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; transition-duration: .01ms !important; }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="app">
+      <header class="topbar">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">VM</span>
+          <span>Venkateswara Medical Store<small>Original product concept</small></span>
+        </div>
+        <span class="chip chip-mock">PHASE 0 PROTOTYPE</span>
+      </header>
+
+      <div class="demo-banner" role="note">
+        MOCK DATA ONLY. No SMS, prescription, booking, approval, payment, or order is submitted.
+      </div>
+
+      <nav class="screen-nav" role="tablist" aria-label="Prototype screens">
+        <button id="tab-login" type="button" role="tab" aria-selected="true" aria-controls="screen-login" data-screen="login">1. Sign in</button>
+        <button id="tab-home" type="button" role="tab" aria-selected="false" aria-controls="screen-home" data-screen="home">2. Home</button>
+        <button id="tab-catalog" type="button" role="tab" aria-selected="false" aria-controls="screen-catalog" data-screen="catalog">3. Catalogue</button>
+        <button id="tab-product" type="button" role="tab" aria-selected="false" aria-controls="screen-product" data-screen="product">4. Product</button>
+        <button id="tab-prescription" type="button" role="tab" aria-selected="false" aria-controls="screen-prescription" data-screen="prescription">5. Prescription</button>
+        <button id="tab-checkout" type="button" role="tab" aria-selected="false" aria-controls="screen-checkout" data-screen="checkout">6. Checkout</button>
+        <button id="tab-orders" type="button" role="tab" aria-selected="false" aria-controls="screen-orders" data-screen="orders">7. Orders</button>
+        <button id="tab-consult" type="button" role="tab" aria-selected="false" aria-controls="screen-consult" data-screen="consult">8. Consult</button>
+        <button id="tab-labs" type="button" role="tab" aria-selected="false" aria-controls="screen-labs" data-screen="labs">9. Labs & records</button>
+        <button id="tab-operations" type="button" role="tab" aria-selected="false" aria-controls="screen-operations" data-screen="operations">10. Pharmacy ops</button>
+      </nav>
+
+      <main>
+        <section id="screen-login" class="panel" role="tabpanel" tabindex="-1" aria-labelledby="tab-login" data-panel="login">
+          <header class="panel-header">
+            <p class="eyebrow">01 / Identity and trust</p>
+            <h1>Sign in and choose your privacy settings</h1>
+            <p>This concept uses no real account or phone number. Phone OTP is not sent by this prototype.</p>
+          </header>
+          <div class="grid">
+            <div class="card stack">
+              <span class="chip chip-mock">MOCK SIGN-IN</span>
+              <div class="field">
+                <label for="mock-phone">Mobile number</label>
+                <input id="mock-phone" type="tel" autocomplete="off" placeholder="Enter a test number" aria-describedby="phone-help" />
+                <span id="phone-help" class="helper">No number is saved or sent.</span>
+              </div>
+              <button class="button" type="button" data-notify="Prototype only: no OTP was sent.">Preview OTP step</button>
+            </div>
+            <div class="card">
+              <h2>Purpose choices</h2>
+              <p>Each optional purpose starts unchecked.</p>
+              <label class="consent-row"><input type="checkbox" /><span><strong>Care and order processing</strong><br /><span class="helper">Use account details for a requested service.</span></span></label>
+              <label class="consent-row"><input type="checkbox" /><span><strong>AI-assisted features</strong><br /><span class="helper">Optional; separate from basic service.</span></span></label>
+              <label class="consent-row"><input type="checkbox" /><span><strong>Product updates</strong><br /><span class="helper">Optional messages; can be withdrawn.</span></span></label>
+            </div>
+          </div>
+          <div class="actions"><button class="button" type="button" data-go="home">Continue to concept home</button></div>
+          <p class="bottom-note">Consent text is illustrative and requires legal review before use.</p>
+        </section>
+
+        <section id="screen-home" class="panel" role="tabpanel" tabindex="-1" aria-labelledby="tab-home" data-panel="home" hidden>
+          <header class="panel-header">
+            <p class="eyebrow">02 / Customer home</p>
+            <h1>Care and pharmacy services in one place</h1>
+            <p>Choose an area before browsing. Permission prompts would appear only after an action that needs them.</p>
+          </header>
+          <div class="grid">
+            <div class="card stack">
+              <span class="chip chip-mock">SERVICE AREA MOCK</span>
+              <h2>Visakhapatnam</h2>
+              <p>Example location only. No device location is requested.</p>
+              <button class="button button-secondary" type="button" data-notify="No location permission was requested.">Change area</button>
+            </div>
+            <div class="card">
+              <h2>Explore services</h2>
+              <div class="grid-three">
+                <button class="button button-secondary" type="button" data-go="catalog">Medicines</button>
+                <button class="button button-secondary" type="button" data-go="consult">Doctors</button>
+                <button class="button button-secondary" type="button" data-go="labs">Labs</button>
+              </div>
+            </div>
+          </div>
+          <div class="grid" style="margin-top:16px">
+            <div class="card">
+              <span class="chip chip-warning">DEMO ORDER STATE</span>
+              <h2 style="margin-top:12px">MOCK-ORD-001</h2>
+              <p>Request received. No stock has been reserved and no delivery is scheduled.</p>
+              <button class="button button-secondary" type="button" data-go="orders">View sample timeline</button>
+            </div>
+            <div class="card card-soft">
+              <h2>Always here to help</h2>
+              <p>Product and care information requires verified sources. This prototype does not provide medical advice.</p>
+              <span class="chip">Source review required</span>
+            </div>
+          </div>
+        </section>
+
+        <section id="screen-catalog" class="panel" role="tabpanel" tabindex="-1" aria-labelledby="tab-catalog" data-panel="catalog" hidden>
+          <header class="panel-header">
+            <p class="eyebrow">03 / Catalogue and nearby discovery</p>
+            <h1>Search participating pharmacies</h1>
+            <p>Only public sample listings for the selected demo area are shown.</p>
+          </header>
+          <div class="field">
+            <label for="catalog-search">Search catalogue</label>
+            <input id="catalog-search" type="search" placeholder="Search MOCK product name or code" />
+          </div>
+          <div class="row" style="margin:14px 0">
+            <span class="chip chip-mock">MOCK AREA: Visakhapatnam</span>
+            <span class="chip">Distance: sample only</span>
+            <span class="chip">Availability is not live</span>
+          </div>
+          <div class="grid">
+            <article class="card stack">
+              <div class="row"><span class="chip chip-mock">MOCK SKU</span><span class="chip">MOCK OTC</span></div>
+              <h2>MOCK Product A</h2>
+              <p>Sample listing from DEMO Pharmacy A. Product and stock details are fictional.</p>
+              <button class="button button-secondary" type="button" data-go="product">View sample detail</button>
+            </article>
+            <article class="card stack">
+              <div class="row"><span class="chip chip-mock">MOCK SKU</span><span class="chip chip-warning">MOCK Rx</span></div>
+              <h2>MOCK Product B</h2>
+              <p>Prescription status is a test label, not a classification of a real product.</p>
+              <button class="button button-secondary" type="button" data-notify="Verified source data is not connected.">View source status</button>
+            </article>
+          </div>
+          <p class="bottom-note">Search does not suggest therapeutic substitutes. Confirm exact product and strength with a licensed pharmacy.</p>
+        </section>
+
+        <section id="screen-product" class="panel" role="tabpanel" tabindex="-1" aria-labelledby="tab-product" data-panel="product" hidden>
+          <header class="panel-header">
+            <p class="eyebrow">04 / Product detail and safety</p>
+            <h1>MOCK Product A</h1>
+            <p>MOCK SKU-001 · Sample pharmacy listing · No clinical monograph connected.</p>
+          </header>
+          <div class="grid">
+            <div class="card stack">
+              <div class="row"><span class="chip chip-mock">MOCK OTC LABEL</span><span class="chip chip-warning">CLASSIFICATION UNVERIFIED</span></div>
+              <h2>Product information</h2>
+              <p>Composition, uses, side effects, storage, and substitute details are intentionally absent until verified source data is approved.</p>
+              <p class="notice notice-warning">Always follow your doctor's advice before use.</p>
+            </div>
+            <div class="card">
+              <h2>Safety and seller status</h2>
+              <ul>
+                <li>Seller licence: not verified</li>
+                <li>Batch and expiry: not available</li>
+                <li>Recall status: not checked</li>
+                <li>Price/MRP: mock only</li>
+              </ul>
+              <span class="chip chip-error">Not eligible for purchase</span>
+            </div>
+          </div>
+          <div class="actions">
+            <button class="button button-secondary" type="button" data-go="prescription">Preview prescription flow</button>
+            <button class="button" type="button" data-notify="No cart was changed; the purchase flow is only a prototype.">Preview add-to-cart</button>
+          </div>
+        </section>
+
+        <section id="screen-prescription" class="panel" role="tabpanel" tabindex="-1" aria-labelledby="tab-prescription" data-panel="prescription" hidden>
+          <header class="panel-header">
+            <p class="eyebrow">05 / Prescription review</p>
+            <h1>Share a prescription for pharmacist review</h1>
+            <p>Upload is not active in this prototype. OCR text must always be checked by a pharmacist.</p>
+          </header>
+          <div class="grid">
+            <div class="card stack">
+              <span class="chip chip-mock">MOCK DOCUMENT STATE</span>
+              <h2>Choose a source</h2>
+              <div class="actions">
+                <button class="button button-secondary" type="button" data-notify="No camera or gallery access was requested.">Camera</button>
+                <button class="button button-secondary" type="button" data-notify="No file was selected or uploaded.">Gallery or PDF</button>
+              </div>
+              <p class="helper">No file access, OCR, or network request occurs here.</p>
+            </div>
+            <div class="card">
+              <h2>Review status</h2>
+              <ol class="timeline">
+                <li><strong>Document selected</strong>Not started</li>
+                <li><strong>Extraction</strong>MOCK result only</li>
+                <li><strong>Pharmacist review</strong>Required; not performed</li>
+              </ol>
+            </div>
+          </div>
+          <div class="notice notice-warning" style="margin-top:16px">
+            <strong>Human review required</strong>
+            <p>An AI/OCR result never verifies a prescription or authorizes a sale.</p>
+          </div>
+        </section>
+
+        <section id="screen-checkout" class="panel" role="tabpanel" tabindex="-1" aria-labelledby="tab-checkout" data-panel="checkout" hidden>
+          <header class="panel-header">
+            <p class="eyebrow">06 / Cart and checkout</p>
+            <h1>One-page order summary</h1>
+            <p>This is a layout concept only. Payment provider is mock-only and no total is payable.</p>
+          </header>
+          <div class="grid">
+            <div class="card stack">
+              <span class="chip chip-mock">MOCK CART</span>
+              <h2>MOCK Product A</h2>
+              <p>Quantity and eligibility are not verified.</p>
+              <div class="field"><label for="mock-address">Delivery area</label><input id="mock-address" type="text" placeholder="Not collected in prototype" /></div>
+              <div class="field"><label for="mock-slot">Delivery slot</label><select id="mock-slot"><option>Unavailable in prototype</option></select></div>
+            </div>
+            <div class="card stack">
+              <h2>Bill summary</h2>
+              <div class="row"><span>Items</span><strong>MOCK</strong></div>
+              <div class="row"><span>MRP / savings</span><strong>Not calculated</strong></div>
+              <div class="row"><span>Delivery / taxes</span><strong>Not calculated</strong></div>
+              <hr />
+              <div class="row"><span>Total</span><strong class="price">NOT PAYABLE</strong></div>
+              <span class="chip chip-warning">NO PAYMENT PROVIDER</span>
+              <button class="button" type="button" data-go="orders">Preview sample tracking</button>
+            </div>
+          </div>
+          <p class="bottom-note">Opening the sample tracking screen does not create an order, reserve stock, or initiate payment.</p>
+        </section>
+
+        <section id="screen-orders" class="panel" role="tabpanel" tabindex="-1" aria-labelledby="tab-orders" data-panel="orders" hidden>
+          <header class="panel-header">
+            <p class="eyebrow">07 / Order status</p>
+            <h1>MOCK-ORD-001</h1>
+            <p>Example state timeline. There is no live ETA, courier, address, or delivery action.</p>
+          </header>
+          <div class="grid">
+            <div class="card">
+              <span class="chip chip-warning">REQUEST ONLY</span>
+              <h2 style="margin-top:12px">Status timeline</h2>
+              <ol class="timeline">
+                <li><strong>Request received</strong>MOCK event</li>
+                <li><strong>Pharmacist review</strong>Waiting; no approval recorded</li>
+                <li><strong>Dispatch</strong>Unavailable</li>
+                <li><strong>Handover</strong>No delivery OTP issued</li>
+              </ol>
+            </div>
+            <div class="card stack">
+              <h2>Need help?</h2>
+              <p>Order-linked support is not connected in this prototype.</p>
+              <button class="button button-secondary" type="button" data-notify="No support ticket or message was sent.">Preview help request</button>
+              <span class="chip">ETA not available</span>
+            </div>
+          </div>
+        </section>
+
+        <section id="screen-consult" class="panel" role="tabpanel" tabindex="-1" aria-labelledby="tab-consult" data-panel="consult" hidden>
+          <header class="panel-header">
+            <p class="eyebrow">08 / Consult booking</p>
+            <h1>Find a verified care provider</h1>
+            <p>No provider registry, consultation, call, or appointment service is connected.</p>
+          </header>
+          <div class="grid">
+            <article class="card stack">
+              <span class="chip chip-mock">MOCK PROVIDER</span>
+              <h2>Provider details not verified</h2>
+              <p>Registration, experience, languages, fee, availability, and rating require a verified source.</p>
+              <div class="row">
+                <button class="button button-secondary" type="button" data-notify="No appointment was booked.">Next available</button>
+                <button class="button button-secondary" type="button" data-notify="No appointment was booked.">Choose a time</button>
+              </div>
+            </article>
+            <div class="card stack">
+              <h2>Safety note</h2>
+              <p>This prototype does not collect symptoms or generate medical advice.</p>
+              <span class="chip chip-warning">Consult consent not connected</span>
+            </div>
+          </div>
+        </section>
+
+        <section id="screen-labs" class="panel" role="tabpanel" tabindex="-1" aria-labelledby="tab-labs" data-panel="labs" hidden>
+          <header class="panel-header">
+            <p class="eyebrow">09 / Labs and records</p>
+            <h1>Appointments and health records</h1>
+            <p>Sample cards show layout only. No tests, reports, ABHA data, or health records are loaded.</p>
+          </header>
+          <div class="grid">
+            <div class="card stack">
+              <span class="chip chip-mock">MOCK LAB</span>
+              <h2>Sample test package</h2>
+              <p>Test description and provider credentials are not supplied.</p>
+              <div class="field"><label for="mock-lab-slot">Sample collection slot</label><select id="mock-lab-slot"><option>Choose a mock slot</option><option>Example only - 10:00</option></select></div>
+              <button class="button button-secondary" type="button" data-notify="No lab booking was submitted.">Preview booking</button>
+            </div>
+            <div class="card stack">
+              <span class="chip">RECORDS EMPTY STATE</span>
+              <h2>Your timeline</h2>
+              <p>No reports or health records are present in this prototype.</p>
+              <button class="button button-secondary" type="button" data-notify="No record share link was created.">Preview time-limited share</button>
+            </div>
+          </div>
+        </section>
+
+        <section id="screen-operations" class="panel" role="tabpanel" tabindex="-1" aria-labelledby="tab-operations" data-panel="operations" hidden>
+          <header class="panel-header">
+            <p class="eyebrow">10 / Pharmacy operations</p>
+            <h1>Pharmacy and pharmacist workspace</h1>
+            <p>DEMO ONLY. No real store, licence, pharmacist, prescription, or order is represented.</p>
+          </header>
+          <div class="grid">
+            <div class="card stack">
+              <span class="chip chip-warning">STORE LICENCE NOT VERIFIED</span>
+              <h2>MOCK review queue</h2>
+              <p>MOCK-ORD-001 · Review required · No document attached</p>
+              <div class="row">
+                <button class="button button-secondary" type="button" data-notify="No review was saved.">Open sample item</button>
+                <button class="button" type="button" disabled aria-describedby="disabled-review">Approve</button>
+              </div>
+              <p id="disabled-review" class="helper">Approval is disabled; the demo has no verified pharmacist.</p>
+            </div>
+            <div class="card stack">
+              <span class="chip chip-mock">MOCK INVENTORY</span>
+              <h2>Batch and recall checks</h2>
+              <p>Batch quantities, expiry, MRP, schedule, and recall state are not real or actionable.</p>
+              <span class="chip chip-error">Not eligible for dispatch</span>
+            </div>
+          </div>
+          <div class="notice notice-warning" style="margin-top:16px">
+            <strong>Privacy, help, and grievance tools are not implemented in this prototype.</strong>
+            <p>Do not enter customer or health information.</p>
+          </div>
+        </section>
+      </main>
+
+      <p class="bottom-note">Always follow your doctor's advice before use. This design prototype is not a pharmacy, clinical service, or production workflow.</p>
+    </div>
+
+    <div id="prototype-toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+    <script>
+      const tabs = [...document.querySelectorAll('[role="tab"]')]
+      const panels = [...document.querySelectorAll('[role="tabpanel"]')]
+      const toast = document.querySelector('#prototype-toast')
+      let toastTimer
+
+      function showScreen(name, focusPanel = true) {
+        const selectedTab = tabs.find((tab) => tab.dataset.screen === name)
+        const selectedPanel = panels.find((panel) => panel.dataset.panel === name)
+        if (!selectedTab || !selectedPanel) return
+
+        tabs.forEach((tab) => {
+          const selected = tab === selectedTab
+          tab.setAttribute('aria-selected', String(selected))
+          tab.tabIndex = selected ? 0 : -1
+        })
+        panels.forEach((panel) => { panel.hidden = panel !== selectedPanel })
+        if (focusPanel) selectedPanel.focus({ preventScroll: true })
+      }
+
+      function notify(message) {
+        toast.textContent = message
+        toast.hidden = false
+        window.clearTimeout(toastTimer)
+        toastTimer = window.setTimeout(() => { toast.hidden = true }, 3600)
+      }
+
+      tabs.forEach((tab, index) => {
+        tab.addEventListener('click', () => showScreen(tab.dataset.screen))
+        tab.addEventListener('keydown', (event) => {
+          if (!['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(event.key)) return
+          event.preventDefault()
+          const next = event.key === 'Home'
+            ? 0
+            : event.key === 'End'
+              ? tabs.length - 1
+              : (index + (event.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length
+          tabs[next].focus()
+          showScreen(tabs[next].dataset.screen, false)
+        })
+      })
+
+      document.addEventListener('click', (event) => {
+        const button = event.target.closest('button')
+        if (!button || button.disabled) return
+        if (button.dataset.go) showScreen(button.dataset.go)
+        if (button.dataset.notify) notify(button.dataset.notify)
+      })
+
+      showScreen('login', false)
+    </script>
+  </body>
+</html>

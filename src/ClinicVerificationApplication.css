@@ -1,0 +1,130 @@
+.clinic-verification-panel {
+  display: grid;
+  gap: 16px;
+  margin-top: 24px;
+  border: 1px solid #dfe8e7;
+  border-radius: 16px;
+  background: #fff;
+  padding: 22px;
+  color: #23313a;
+}
+
+.clinic-verification-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.clinic-verification-heading h2 {
+  margin: 4px 0;
+  font-size: 1.2rem;
+}
+
+.clinic-verification-heading p:not(.storefront-eyebrow) {
+  margin: 0;
+  color: #687780;
+}
+
+.clinic-verification-warning {
+  border: 1px solid #e4d8b8;
+  border-radius: 10px;
+  background: #fffaf0;
+  padding: 14px;
+  color: #625744;
+  line-height: 1.5;
+}
+
+.clinic-verification-warning p {
+  margin: 5px 0 0;
+}
+
+.clinic-verification-muted {
+  margin: 0;
+  color: #687780;
+}
+
+.clinic-verification-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.clinic-verification-form label,
+.clinic-verification-review-actions label {
+  display: grid;
+  gap: 7px;
+  color: #34434c;
+  font-size: .9rem;
+  font-weight: 650;
+}
+
+.clinic-verification-form input:not([type="file"]),
+.clinic-verification-form select,
+.clinic-verification-file input,
+.clinic-verification-review-actions textarea {
+  width: 100%;
+  min-height: 44px;
+  border: 1px solid #ccd8d8;
+  border-radius: 9px;
+  background: #fff;
+  padding: 10px 12px;
+  color: #23313a;
+  font: inherit;
+}
+
+.clinic-verification-file {
+  grid-column: 1 / -1;
+}
+
+.clinic-verification-file small {
+  color: #687780;
+  font-weight: 400;
+}
+
+.clinic-verification-form > button {
+  justify-self: start;
+  min-height: 44px;
+}
+
+.clinic-verification-status {
+  display: grid;
+  gap: 6px;
+  border: 1px solid #ccd8d8;
+  border-radius: 10px;
+  padding: 14px;
+  overflow-wrap: anywhere;
+}
+
+.clinic-verification-status p {
+  margin: 0;
+}
+
+.clinic-verification-status small,
+.clinic-verification-status span {
+  color: #52616a;
+}
+
+.clinic-verification-status.status-mock_approved {
+  border-color: #e4d8b8;
+  background: #fffaf0;
+}
+
+.clinic-verification-status.status-mock_rejected {
+  border-color: #efcaca;
+  background: #fff7f7;
+}
+
+@media (max-width: 700px) {
+  .clinic-verification-panel {
+    padding: 16px;
+  }
+
+  .clinic-verification-heading {
+    flex-direction: column;
+  }
+
+  .clinic-verification-form {
+    grid-template-columns: 1fr;
+  }
+}

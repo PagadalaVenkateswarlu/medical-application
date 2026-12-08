@@ -61,6 +61,8 @@ strong, b { font-weight: 700; }
 
 .main-panel { min-width: 0; flex: 1; }
 .topbar { height: 69px; padding: 0 42px; display: flex; justify-content: space-between; align-items: center; background: #fff; border-bottom: 1px solid var(--line); }
+.synthetic-test-banner { margin: 12px 42px 0; padding: 11px 14px; border: 1px solid #e8c66c; border-radius: 8px; background: #fff8df; color: #6b5014; font-size: 12px; font-weight: 650; line-height: 1.5; }
+.synthetic-test-banner.is-error { border-color: #e8aaa0; background: #fff1ee; color: #8a382c; }
 .breadcrumb { display: flex; align-items: center; gap: 10px; font-size: 11px; color: #9aa39d; }
 .breadcrumb strong { color: #46534c; font-weight: 600; }
 .crumb-slash { color: #cad0cb; }
@@ -500,6 +502,8 @@ strong, b { font-weight: 700; }
 .dark-theme .nav-item:hover, .dark-theme .nav-item.active { background: #293a30; border-color: #35473a; }
 .dark-theme .brand-copy strong, .dark-theme .nav-item.active, .dark-theme .panel-heading h2, .dark-theme .page-heading h1, .dark-theme .stat-value, .dark-theme .sales-total strong, .dark-theme .medicine-cell strong, .dark-theme .company-cell strong, .dark-theme .price-cell, .dark-theme .best-name strong, .dark-theme .profile-copy strong, .dark-theme .footnote-card strong { color: #dbe7dc !important; }
 .dark-theme .topbar, .dark-theme .sidebar { color: #dbe7dc; }
+.dark-theme .synthetic-test-banner { border-color: #806b35; background: #39331f; color: #f3d982; }
+.dark-theme .synthetic-test-banner.is-error { border-color: #89544a; background: #3a2522; color: #ffc0b4; }
 .dark-theme .icon-button, .dark-theme .period-select, .dark-theme .secondary-button, .dark-theme .search-field, .dark-theme .restock-button { background: #202b25; border-color: #344239; color: #b9c9bc; }
 .dark-theme .data-table thead, .dark-theme .attention-summary, .dark-theme .chart-bars { background-color: #25332b; }
 .dark-theme .data-table td, .dark-theme .data-table th, .dark-theme .attention-row, .dark-theme .best-row, .dark-theme .table-footer { border-color: #303e36; }
@@ -644,6 +648,7 @@ strong, b { font-weight: 700; }
   .mobile-brand { display: none; }
   .auth-footer { left: 25px; right: 25px; bottom: 17px; }
   .topbar { height: 59px; padding: 0 14px; }
+  .synthetic-test-banner { margin: 10px 14px 0; }
   .today-label { display: none; }
   .topbar-actions { gap: 8px; }
   .profile-copy, .profile-button .switch-chevron { display: none; }
@@ -1879,4 +1884,135 @@ body {
     padding: 20px 16px;
     border-radius: 18px 18px 12px 12px;
   }
+}
+
+.medicine-product-photo {
+  width: 82px;
+  height: 108px;
+  flex: 0 0 auto;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  overflow: hidden;
+  border: 1px solid #e8eee8;
+  border-radius: 10px;
+  background: #fff;
+}
+
+.medicine-product-photo-frame {
+  min-width: 0;
+  min-height: 0;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+}
+
+.medicine-product-photo-frame img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.medicine-product-photo-placeholder {
+  width: 26px;
+  height: 38px;
+  border: 1px dashed #cbd8cc;
+  border-radius: 4px;
+  background: linear-gradient(90deg, transparent 0 42%, #edf4ee 42% 58%, transparent 58%);
+}
+
+.medicine-product-photo-caption {
+  display: block;
+  padding: 3px 4px 4px;
+  color: #78877c;
+  font-size: 8px;
+  line-height: 1.2;
+  text-align: center;
+}
+
+.medicine-product-photo-compact {
+  width: 44px;
+  height: 56px;
+  border-radius: 7px;
+}
+
+.medicine-product-photo-compact .medicine-product-photo-placeholder {
+  width: 18px;
+  height: 28px;
+}
+
+.medicine-photo-policy-note {
+  margin: 12px 14px;
+  padding: 9px 11px;
+  border: 1px solid #e6ece6;
+  border-radius: 7px;
+  background: #f8faf8;
+  color: #718076;
+  font-size: 9px;
+  line-height: 1.5;
+}
+
+.medicine-cell-copy {
+  min-width: 0;
+}
+
+.medicine-photo-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  align-items: center;
+}
+
+.medicine-photo-upload,
+.medicine-photo-remove {
+  position: relative;
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 0;
+  border: 0;
+  background: transparent;
+  color: #36735d;
+  font-size: 8px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.medicine-photo-upload input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.medicine-photo-remove {
+  color: #9c5145;
+}
+
+.product-photo-hint {
+  color: #8d9990;
+  font-size: 8px;
+}
+
+.dark-theme .medicine-product-photo {
+  border-color: #3a5044;
+  background: #202b25;
+}
+
+.dark-theme .medicine-product-photo-placeholder {
+  border-color: #52685a;
+  background: linear-gradient(90deg, transparent 0 42%, #2d4034 42% 58%, transparent 58%);
+}
+
+.dark-theme .medicine-product-photo-caption,
+.dark-theme .medicine-photo-policy-note,
+.dark-theme .product-photo-hint {
+  color: #a0aea5;
+}
+
+.dark-theme .medicine-photo-policy-note {
+  border-color: #35473a;
+  background: #202b25;
 }

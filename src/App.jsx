@@ -3,10 +3,14 @@ import { getIdentityPlatformErrorMessage, identityPlatformAuth, isIdentityPlatfo
 import { apiRequest } from './lib/api'
 import { getAuthContinueUrl } from './lib/authContinueUrl'
 import { clearDevAuthSession, devAuthEnabled, getDevAuthUser, isDevAuthUser, startDevAuthSession } from './lib/devAuth'
+import { isLocalDemoBuild, isLocalDemoMode } from './lib/localDemoMode'
 import { paletteOptions } from './lib/themePalettes'
 import MedicineLabelInformation from './MedicineLabelInformation'
+import MedicineProductImage from './MedicineProductImage'
 import PageGuideDialog from './PageGuide'
 import { StoreFeatureAvailability } from './FeatureAvailability'
+import PlatformAdmin from './PlatformAdmin'
+import PhoneVerification, { PhoneOtpSignIn } from './PhoneVerification'
 import { StorefrontAdmin, StorefrontChatInbox, StorefrontProfile } from './Storefront'
 import {
   applyActionCode,
@@ -33,35 +37,6 @@ const supplierSites = [
 
 function getSupplierSite(company) {
   return supplierSites.find((supplier) => supplier.match.test(company || ''))
-}
-
-async function toggleMedicineListing(id, publicListed) {
-  const medicine = medicines.find((item) => item.id === id)
-  if (!medicine) return
-  try {
-    const updated = await apiRequest(`/api/medicines/${id}`, {
-      method: 'PUT',
-      body: {
-        name: medicine.name,
-        generic: medicine.generic || '',
-        brand: medicine.brand || '',
-        company: medicine.company || '',
-        category: medicine.category || 'Other',
-        stock: medicine.stock,
-        price: medicine.price,
-        sales: medicine.sales,
-        expiry: medicine.expiry || null,
-        icon: medicine.icon || 'pill',
-        tone: medicine.tone || 'mint',
-        public_listed: publicListed,
-        prescription_required: medicine.prescription_required,
-      },
-    })
-    setMedicines(medicines.map((item) => item.id === id ? updated : item))
-    setNotice(publicListed ? `${medicine.name} is listed in the public store.` : `${medicine.name} was removed from the public store.`)
-  } catch (error) {
-    setNotice(`Could not update public listing: ${error instanceof Error ? error.message : 'Unexpected error'}`)
-  }
 }
 
 function supplierSearchUrl(supplier, medicine) {
@@ -244,7 +219,7 @@ const tourSteps = [
   { page: 'Sales', icon: 'trend', description: 'Save the medicine, quantity, price, and optional customer details for each sale.' },
   { page: 'Bills', icon: 'receipt', description: 'Review saved sales and purchases, and print customer-ready sales receipts.' },
   { page: 'Purchases', icon: 'cart', description: 'Store supplier, medicine, quantity, unit cost, and purchase totals.' },
-  { page: 'Online orders', icon: 'globe', description: 'Review customer requests from your public storefront; order confirmation and pharmacist review remain manual.' },
+  { page: 'Online orders', icon: 'globe', description: 'Manage storefront requests; prescription review and completion are test simulations only and cannot authorize dispensing.' },
   { page: 'Profile', icon: 'store', description: 'Manage the public store details, customer contact information, and nearby-search location.' },
   { page: 'Calendar', icon: 'calendar', description: 'Browse recorded sales, purchases, and orders received from connected providers.' },
   { page: 'Notifications', icon: 'inbox', description: 'Review saved stock alerts and sale, purchase, and order activity in one place.' },
@@ -366,7 +341,9 @@ function TeamAccess() {
         body: { email, permissions: defaultPermissions },
       })
       setEmail('')
-      setMessage('Invitation sent. It expires in 24 hours.')
+      setMessage(isLocalDemoMode()
+        ? 'Mock invitation recorded locally. No email was sent; use the mock sales-staff role to test permissions.'
+        : 'Invitation sent. It expires in 24 hours.')
       await refreshInvitations()
     } catch (requestError) {
       setError(requestError.message)
@@ -476,9 +453,12 @@ function App() {
   const verificationPendingRef = useRef(false)
   const authActionInProgress = useRef(false)
   const [signedIn, setSignedIn] = useState(false)
+  const [syntheticEnvironmentState, setSyntheticEnvironmentState] = useState('unknown')
   const [authRole, setAuthRole] = useState('owner')
   const [staffPermissions, setStaffPermissions] = useState([])
   const [authUser, setAuthUser] = useState(null)
+  const [phoneVerificationOpen, setPhoneVerificationOpen] = useState(false)
+  const [phoneOtpOpen, setPhoneOtpOpen] = useState(false)
   const [authReady, setAuthReady] = useState(() => !identityPlatformAuth)
   const [authMode, setAuthMode] = useState('sign-in')
   const [authBusy, setAuthBusy] = useState(false)
@@ -521,6 +501,22 @@ function App() {
   const [notice, setNotice] = useState('')
   const [form, setForm] = useState({ name: '', brand: '', company: '', category: 'Pain relief', stock: '', price: '', publicListed: false, prescriptionRequired: false })
   const [savedNotes, setSavedNotes] = useState([])
+
+  useEffect(() => {
+    if (!signedIn) return undefined
+    let active = true
+    void apiRequest('/api/features')
+      .then((settings) => {
+        if (typeof settings.synthetic_test_mode !== 'boolean') {
+          throw new Error('Synthetic environment status is missing.')
+        }
+        if (active) setSyntheticEnvironmentState(settings.synthetic_test_mode ? 'synthetic' : 'production')
+      })
+      .catch(() => {
+        if (active) setSyntheticEnvironmentState('unavailable')
+      })
+    return () => { active = false }
+  }, [signedIn])
   const [purchases, setPurchases] = useState([])
   const [sales, setSales] = useState([])
   const [printRecord, setPrintRecord] = useState(null)
@@ -576,12 +572,27 @@ function App() {
           window.location.replace('/shop')
           return
         }
+        const isPlatformAdmin = devUser.devRole === 'platform_admin'
         setAuthUser(devUser)
-        setAuthRole(devUser.devRole === 'staff' ? 'staff' : 'owner')
+        setAuthRole(isPlatformAdmin ? 'platform_admin' : devUser.devRole === 'staff' ? 'staff' : 'owner')
         setStaffPermissions([])
-        setActive('Overview')
+        setActive(isPlatformAdmin ? 'Recall registry' : 'Overview')
+        setStoreName(isPlatformAdmin ? 'Platform administration' : '')
         setSignedIn(true)
-        setWorkspaceLoading(true)
+        setWorkspaceLoading(!isPlatformAdmin)
+        if (isPlatformAdmin) {
+          workspaceRefreshRef.current = null
+          setMedicines([])
+          setSales([])
+          setPurchases([])
+          setSavedNotes([])
+          setNotifications([])
+          notificationsRef.current = []
+          setOnlineOrders([])
+          setAuditEvents([])
+          setPrivacyRequests([])
+          setPrivacySettings({ customer_retention_months: 24, transaction_retention_months: '', privacy_contact_email: '' })
+        }
         setWorkspaceError('')
         setAuthError('')
         setAuthReady(true)
@@ -604,6 +615,7 @@ function App() {
         setAuditEvents([])
         setPrivacyRequests([])
         setPrivacySettings({ customer_retention_months: 24, transaction_retention_months: '', privacy_contact_email: '' })
+        setPrivacySettings({ customer_retention_months: 24, transaction_retention_months: '', privacy_contact_email: '' })
         if (!authActionPending) setAuthReady(true)
         return
       }
@@ -621,6 +633,28 @@ function App() {
       setVerificationPending(false)
       setAuthUser(user)
       const tokenResult = await getIdTokenResult(user)
+      if (tokenResult.claims.platform_admin === true) {
+        setAuthRole('platform_admin')
+        setStaffPermissions([])
+        setActive('Recall registry')
+        setStoreName('Platform administration')
+        setSignedIn(true)
+        setWorkspaceLoading(false)
+        workspaceRefreshRef.current = null
+        setMedicines([])
+        setSales([])
+        setPurchases([])
+        setSavedNotes([])
+        setNotifications([])
+        notificationsRef.current = []
+        setOnlineOrders([])
+        setAuditEvents([])
+        setPrivacyRequests([])
+        setWorkspaceError('')
+        setAuthError('')
+        if (!authActionPending) setAuthReady(true)
+        return
+      }
       if (tokenResult.claims.store_role === 'customer') {
         window.location.replace('/shop')
         return
@@ -693,7 +727,7 @@ function App() {
   }, [])
 
   useEffect(() => {
-    if (!signedIn || !authUser) return undefined
+    if (!signedIn || !authUser || authRole === 'platform_admin') return undefined
     let active = true
     let refreshing = false
     let lastRefreshAt = 0
@@ -881,6 +915,8 @@ function App() {
   }
 
   function navigateToSection(page) {
+    if (authRole === 'platform_admin' && page !== 'Recall registry') return
+    if (authRole !== 'platform_admin' && page === 'Recall registry') return
     if (authRole === 'staff' && !staffCanAccessPage(page, staffPermissions)) return
     setActive(page)
     setQuery('')
@@ -1055,17 +1091,29 @@ function App() {
     try {
       startDevAuthSession(role)
       setAuthUser(getDevAuthUser())
-      setAuthRole(role === 'staff' ? 'staff' : 'owner')
+      const isPlatformAdmin = role === 'platform_admin'
+      setAuthRole(isPlatformAdmin ? 'platform_admin' : role === 'staff' ? 'staff' : 'owner')
       setStaffPermissions([])
-      setActive('Overview')
+      setActive(isPlatformAdmin ? 'Recall registry' : 'Overview')
+      setStoreName(isPlatformAdmin ? 'Platform administration' : '')
       setSignedIn(true)
-      setWorkspaceLoading(true)
+      setWorkspaceLoading(!isPlatformAdmin)
       setWorkspaceError('')
       setAuthError('')
       setAuthMessage('')
       setAuthReady(true)
     } catch (error) {
-      setAuthError(error instanceof Error ? error.message : 'Could not start the local development session.')
+      setAuthError(error instanceof Error ? error.message : isLocalDemoBuild() ? 'Could not start the mock demo session.' : 'Could not start the local development session.')
+    }
+  }
+
+  async function resetMockData() {
+    if (!window.confirm('Reset all synthetic demo data saved on this device?')) return
+    try {
+      await apiRequest('/api/demo/reset', { method: 'POST', body: {} })
+      window.location.reload()
+    } catch (error) {
+      setNotice(`Could not reset mock data: ${error instanceof Error ? error.message : 'Unexpected error'}`)
     }
   }
 
@@ -1279,9 +1327,59 @@ function App() {
       setNotice(`Could not remove this medicine: ${error instanceof Error ? error.message : 'Unexpected error'}`)
       return
     }
-    setMedicines(medicines.filter((medicine) => medicine.id !== id))
+    setMedicines((current) => current.filter((medicine) => medicine.id !== id))
     setNotice(`${item?.name || 'Medicine'} removed from inventory`)
     window.setTimeout(() => setNotice(''), 2800)
+  }
+
+  async function toggleMedicineListing(id, publicListed) {
+    const medicine = medicines.find((item) => item.id === id)
+    if (!medicine) return
+    try {
+      const updated = await apiRequest(`/api/medicines/${id}`, {
+        method: 'PUT',
+        body: {
+          name: medicine.name,
+          generic: medicine.generic || '',
+          brand: medicine.brand || '',
+          company: medicine.company || '',
+          category: medicine.category || 'Other',
+          stock: medicine.stock,
+          price: medicine.price,
+          sales: medicine.sales,
+          expiry: medicine.expiry || null,
+          icon: medicine.icon || 'pill',
+          tone: medicine.tone || 'mint',
+          public_listed: publicListed,
+          prescription_required: medicine.prescription_required,
+        },
+      })
+      setMedicines((current) => current.map((item) => item.id === id ? updated : item))
+      setNotice(updated.image_cleanup_warning
+        || (publicListed ? `${medicine.name} is listed in the public store.` : `${medicine.name} was removed from the public store.`))
+    } catch (error) {
+      setNotice(`Could not update public listing: ${error instanceof Error ? error.message : 'Unexpected error'}`)
+    }
+  }
+
+  async function uploadMedicinePhoto(id, file) {
+    try {
+      const updated = await apiRequest(`/api/medicines/${id}/image`, { method: 'PUT', body: file })
+      setMedicines((current) => current.map((item) => item.id === id ? updated : item))
+      setNotice(updated.image_cleanup_warning || `Product photo saved for ${updated.name}.`)
+    } catch (error) {
+      setNotice(`Could not upload this product photo: ${error instanceof Error ? error.message : 'Unexpected error'}`)
+    }
+  }
+
+  async function removeMedicinePhoto(id) {
+    try {
+      const updated = await apiRequest(`/api/medicines/${id}/image`, { method: 'DELETE' })
+      setMedicines((current) => current.map((item) => item.id === id ? updated : item))
+      setNotice(updated.image_cleanup_warning || `Product photo removed for ${updated.name}.`)
+    } catch (error) {
+      setNotice(`Could not remove this product photo: ${error instanceof Error ? error.message : 'Unexpected error'}`)
+    }
   }
 
   async function saveNote(event) {
@@ -1407,7 +1505,7 @@ function App() {
 
   if (signedIn && workspaceLoading) return <main className="auth-page auth-loading"><p>Loading your private store workspace…</p></main>
 
-  if (signedIn && workspaceError) return <main className="auth-page auth-loading"><section className="auth-form-wrap"><h2>Store data unavailable</h2><p className="auth-alert auth-alert-error">{workspaceError}</p><button className="primary-button auth-submit" onClick={() => window.location.reload()}>Retry</button><button className="text-button" onClick={signOut}>Sign out</button></section></main>
+  if (signedIn && workspaceError) return <main className="auth-page auth-loading"><section className="auth-form-wrap"><h2>Store data unavailable</h2><p className="auth-alert auth-alert-error">{workspaceError}</p><button className="primary-button auth-submit" onClick={() => window.location.reload()}>Retry</button>{import.meta.env.DEV && devAuthEnabled && import.meta.env.VITE_LOCAL_DEMO_DATA === 'true' && <button className="text-button" onClick={() => continueAsDevelopmentRole('owner')}>{isLocalDemoBuild() ? 'Continue with local mock data' : 'Continue with local development demo'}</button>}<button className="text-button" onClick={signOut}>Sign out</button></section></main>
 
   if (!signedIn) return <main className={`auth-page ${theme === 'dark' ? 'dark-theme' : ''} palette-${palette}`}>
     <section className="auth-story">
@@ -1441,7 +1539,7 @@ function App() {
           <div>{paletteOptions.map(([value, label, color]) => <button key={value} type="button" className={palette === value ? 'selected' : ''} aria-label={`${label} color theme`} aria-pressed={palette === value} onClick={() => choosePalette(value)}><i style={{ background: color }} />{label}{palette === value && <Icon name="check" size={13} />}</button>)}</div>
         </div>
         {!isIdentityPlatformConfigured && !devAuthEnabled && <p className="auth-alert auth-alert-error">Secure sign-in is unavailable until the Google Identity Platform web API key, auth domain, project ID, and app ID are configured. Copy <code>.env.example</code> to <code>.env.local</code> and set all four values.</p>}
-        {devAuthEnabled && <p className="auth-alert" role="note">Local development sign-in is enabled. It is not a real account and must only be used with a local development API and test data.</p>}
+        {devAuthEnabled && <p className="auth-alert" role="note">{isLocalDemoBuild() ? 'Mock demo mode is enabled. These are synthetic roles and local-only records; do not enter real information.' : 'Local development sign-in is enabled. It is not a real account and must only be used with a local development API and test data.'}</p>}
         {authError && <p className="auth-alert auth-alert-error" role="alert">{authError}</p>}
         {accountAlreadyExists && <div className="auth-existing-account-actions">
           <button type="button" onClick={() => { setAuthMode('sign-in'); setAuthError(''); setAccountAlreadyExists(false); setAuthMessage('Sign in with the email already registered to your account.') }}>Go to sign in</button>
@@ -1457,13 +1555,19 @@ function App() {
           {authMode !== 'recovery' && <><div className="password-label"><label htmlFor="password">{authMode === 'update-password' ? 'New password' : 'Password'}</label>{authMode === 'sign-in' && <button type="button" onClick={() => { setAuthMode('recovery'); setAuthError(''); setAuthMessage('') }}>Forgot password?</button>}</div><input id="password" name="password" type="password" autoComplete={authMode === 'sign-in' ? 'current-password' : 'new-password'} minLength="12" required />{(authMode === 'sign-up' || authMode === 'update-password') && <small className="auth-password-hint">Use at least 12 characters. Choose a unique password.</small>}</>}
           <button className="primary-button auth-submit" type="submit" disabled={authBusy || !isIdentityPlatformConfigured || (authMode === 'update-password' && !passwordResetCode)}>{authBusy ? 'Please wait…' : authMode === 'sign-up' ? 'Create account' : authMode === 'recovery' ? 'Send reset link' : authMode === 'update-password' ? 'Update password' : 'Sign in'} <Icon name="arrow" size={17} /></button>
         </form>}
+        {!verificationPending && authMode === 'sign-in' && <button className="phone-otp-signin-link" type="button" onClick={() => setPhoneOtpOpen(true)} disabled={!isIdentityPlatformConfigured}>Sign in with phone OTP</button>}
         {!verificationPending && <div className="signup-prompt">{authMode === 'sign-in' ? <>New to Venkateswara? <button type="button" onClick={() => { setAuthMode('sign-up'); setAuthError(''); setAuthMessage('') }}>Create an account</button></> : <button type="button" onClick={() => { setAuthMode('sign-in'); setAuthError(''); setAuthMessage('') }}>Back to sign in</button>}</div>}
-        {devAuthEnabled && !verificationPending && <div className="dev-auth-actions"><button className="text-button" type="button" onClick={() => continueAsDevelopmentRole('owner')}>Continue as local development store owner</button><button className="text-button" type="button" onClick={() => continueAsDevelopmentRole('staff')}>Continue as local development sales staff</button></div>}
+        {devAuthEnabled && !verificationPending && <div className="dev-auth-actions"><button className="text-button" type="button" onClick={() => continueAsDevelopmentRole('owner')}>{isLocalDemoBuild() ? 'Continue as mock store owner' : 'Continue as local development store owner'}</button><button className="text-button" type="button" onClick={() => continueAsDevelopmentRole('staff')}>{isLocalDemoBuild() ? 'Continue as mock sales staff' : 'Continue as local development sales staff'}</button><button className="text-button" type="button" onClick={() => continueAsDevelopmentRole('platform_admin')}>{isLocalDemoBuild() ? 'Continue as mock platform admin' : 'Continue as local development platform admin'}</button></div>}
         {!verificationPending &&         <a className="customer-store-link" href="/shop">Customer store: browse pharmacies and medicines</a>}
         <div className="auth-trust"><Icon name="check" size={15} /> A calmer way to run your medical store.</div>
       </div>
       <footer className="auth-footer"><span>© 2026 Venkateswara Medical Store</span><a href="mailto:support@venkateswaramedical.com">Need a hand?</a></footer>
     </section>
+    {phoneOtpOpen && <PhoneOtpSignIn
+      onAuthAttempt={(pending) => { allowUnverifiedSession.current = pending }}
+      onClose={() => setPhoneOtpOpen(false)}
+      onSuccess={() => setPhoneOtpOpen(false)}
+    />}
     {notice && <div className="toast"><span className="toast-check"><Icon name="check" size={15} /></span>{notice}</div>}
   </main>
 
@@ -1471,7 +1575,12 @@ function App() {
     <aside className="sidebar">
       <div className="sidebar-brand"><Brand /></div>
       <div className="sidebar-nav">
-        {navGroups.filter((group) => authRole === 'owner' || group.items.some(([label]) => staffCanAccessPage(label, staffPermissions))).map((group) => <div className="nav-group" key={group.label}>
+        {authRole === 'platform_admin' ? <div className="nav-group">
+          <div className="nav-group-label">ADMINISTRATION</div>
+          <button className={`nav-item ${active === 'Recall registry' ? 'active' : ''}`} onClick={() => navigateToSection('Recall registry')}>
+            <Icon name="alert" size={17} /><span>Recall registry</span>
+          </button>
+        </div> : navGroups.filter((group) => authRole === 'owner' || group.items.some(([label]) => staffCanAccessPage(label, staffPermissions))).map((group) => <div className="nav-group" key={group.label}>
           <div className="nav-group-label">{group.label}</div>
           {group.items.filter(([label]) => authRole === 'owner' || staffCanAccessPage(label, staffPermissions)).map(([label, icon]) => <button key={label} className={`nav-item ${active === label ? 'active' : ''}`} onClick={() => navigateToSection(label)}>
             <Icon name={icon} size={17} /><span>{label}</span>
@@ -1488,35 +1597,40 @@ function App() {
     </aside>
 
     <main className="main-panel">
+      {syntheticEnvironmentState === 'synthetic' && <div className="synthetic-test-banner" role="status">SYNTHETIC TEST ENVIRONMENT — use dummy customer, order, and medical data only. Review and completion actions are simulations; they do not authorize dispensing.</div>}
+      {syntheticEnvironmentState === 'unavailable' && <div className="synthetic-test-banner is-error" role="alert">Cannot verify this environment’s test-data status. Do not enter real or sensitive customer/medical data until the API status is available.</div>}
       <header className="topbar">
         <div className="breadcrumb"><span>Workspace</span><span className="crumb-slash">/</span><strong>{active}</strong></div>
         <div className="topbar-actions">
           <span className="today-label">{new Date().toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })}</span>
-          <button className="icon-button" aria-label="Refresh workspace data" title="Refresh workspace data" onClick={() => void workspaceRefreshRef.current?.()}><Icon name="refresh" size={18} /></button>
-          <button className="tour-button" onClick={startTour} aria-label={`Tour this section: ${active}`} aria-expanded={tourOpen}><span className="tour-button-icon"><Icon name="compass" size={16} /><i><Icon name="spark" size={9} /></i></span><span className="tour-button-copy"><strong>Tour section</strong></span><Icon name="arrow" size={14} /></button>
+          {authRole !== 'platform_admin' && <button className="icon-button" aria-label="Refresh workspace data" title="Refresh workspace data" onClick={() => void workspaceRefreshRef.current?.()}><Icon name="refresh" size={18} /></button>}
+          {authRole !== 'platform_admin' && <button className="tour-button" onClick={startTour} aria-label={`Tour this section: ${active}`} aria-expanded={tourOpen}><span className="tour-button-icon"><Icon name="compass" size={16} /><i><Icon name="spark" size={9} /></i></span><span className="tour-button-copy"><strong>Tour section</strong></span><Icon name="arrow" size={14} /></button>}
+          {isDevAuthUser(authUser) && isLocalDemoMode() && <button className="text-button" type="button" onClick={() => void resetMockData()}>Reset mock data</button>}
           <button className="icon-button theme-toggle" aria-label="Toggle color theme" title="Toggle color theme" onClick={toggleTheme}><Icon name={theme === 'light' ? 'moon' : 'sun'} size={18} /></button>
           <div className="palette-wrap" ref={paletteRef}>
             <button className="icon-button" aria-label="Choose color palette" aria-expanded={paletteOpen} title="Choose color palette" onClick={() => setPaletteOpen(!paletteOpen)}><Icon name="palette" size={18} /></button>
             {paletteOpen && <div className="palette-menu"><strong>Workspace colors</strong><span>Choose an accent palette</span>{paletteOptions.map(([value, label, color]) => <button key={value} className={palette === value ? 'selected' : ''} onClick={() => choosePalette(value)}><i style={{ background: color }}></i>{label}{palette === value && <Icon name="check" size={14} />}</button>)}</div>}
           </div>
-          <div className="notification-wrap" ref={notificationRef}>
+          {authRole === 'owner' && <div className="notification-wrap" ref={notificationRef}>
             <button className="icon-button notification-button" aria-label={`Notifications${unreadNotifications ? `, ${unreadNotifications} unread` : ''}`} aria-expanded={notificationOpen} title="Notifications" onClick={() => setNotificationOpen(!notificationOpen)}><Icon name="bell" size={18} />{unreadNotifications > 0 && <span className="notification-count">{unreadNotifications > 9 ? '9+' : unreadNotifications}</span>}</button>
             {notificationOpen && <NotificationPopover notifications={notifications} onOpen={openNotification} onViewAll={() => { setNotificationOpen(false); setActive('Notifications') }} onMarkAllRead={markAllNotificationsRead} />}
-          </div>
+          </div>}
           <div className="profile-wrap" ref={profileRef}>
-            <button className="profile-button" aria-expanded={profileOpen} onClick={() => setProfileOpen(!profileOpen)} aria-label="Open profile menu"><span className="profile-avatar">{(authUser?.email || 'S').slice(0, 1).toUpperCase()}</span><span className="profile-copy"><strong>{storeName}</strong><small>{authRole === 'staff' ? 'Sales staff' : 'Store owner'}</small></span></button>
-            {profileOpen && <div className="profile-menu"><strong>{storeName}</strong><span>{authUser?.email}</span>{authRole === 'owner' && <button onClick={() => { setProfileOpen(false); navigateToSection('Privacy & data') }}><Icon name="users" size={15} /> Privacy & data</button>}<button onClick={() => { setProfileOpen(false); void signOut() }}><Icon name="logout" size={15} /> Sign out</button></div>}
+            <button className="profile-button" aria-expanded={profileOpen} onClick={() => setProfileOpen(!profileOpen)} aria-label="Open profile menu"><span className="profile-avatar">{(authUser?.email || 'S').slice(0, 1).toUpperCase()}</span><span className="profile-copy"><strong>{storeName}</strong><small>{authRole === 'staff' ? 'Sales staff' : authRole === 'platform_admin' ? 'Platform admin' : 'Store owner'}</small></span></button>
+            {profileOpen && <div className="profile-menu"><strong>{storeName}</strong><span>{authUser?.email}</span>{authRole !== 'platform_admin' && <button onClick={() => { setProfileOpen(false); setPhoneVerificationOpen(true) }}>Phone verification</button>}{authRole === 'owner' && <button onClick={() => { setProfileOpen(false); navigateToSection('Privacy & data') }}><Icon name="users" size={15} /> Privacy & data</button>}<button onClick={() => { setProfileOpen(false); void signOut() }}><Icon name="logout" size={15} /> Sign out</button></div>}
           </div>
         </div>
       </header>
 
       <div className="page-content">
         {isDevAuthUser(authUser) && <div className="demo-data-banner" role="note">
-          <strong>LOCAL DEMO DATA</strong>
-          <span>Sample-only records are synthetic. Stock, prices, customer details, and requests are not real; do not fulfill or contact anyone.</span>
+          <strong>{isLocalDemoMode() ? 'MOCK DEMO ONLY' : 'LOCAL TEST DATA'}</strong>
+          <span>{isLocalDemoMode()
+            ? 'Records and changes are synthetic and saved only on this device. No order, SMS, push, payment, or AI provider is contacted. Do not enter real information or fulfill demo requests.'
+            : 'Use synthetic records only. Do not enter real customer information or fulfill test requests.'}</span>
         </div>}
         {active === 'Overview' && <Overview medicines={medicines} sales={sales} stockCount={stockCount} lowStock={lowStock} outOfStock={outOfStock} orderCount={onlineOrders.length} setActive={navigateToSection} onNewSale={() => openTransaction('sale')} canRecordSale={authRole === 'owner' || staffPermissions.includes('sales')} isStaff={authRole === 'staff'} />}
-        {(active === 'Inventory' || active === 'Out of stock') && <Inventory medicines={filteredMedicines} query={query} setQuery={setQuery} onSearch={() => setInventorySearchQuery(query)} category={category} setCategory={setCategory} sort={sort} setSort={setSort} isOut={active === 'Out of stock'} isDemoMode={isDevAuthUser(authUser)} onAdd={() => setModal(true)} onDelete={deleteMedicine} onTogglePublic={toggleMedicineListing} onEditLabelInformation={setLabelInfoMedicine} canManageInventory={authRole === 'owner'} canManagePublic={authRole === 'owner'} />}
+        {(active === 'Inventory' || active === 'Out of stock') && <Inventory medicines={filteredMedicines} query={query} setQuery={setQuery} onSearch={() => setInventorySearchQuery(query)} category={category} setCategory={setCategory} sort={sort} setSort={setSort} isOut={active === 'Out of stock'} isDemoMode={isDevAuthUser(authUser)} onAdd={() => setModal(true)} onDelete={deleteMedicine} onTogglePublic={toggleMedicineListing} onUploadImage={uploadMedicinePhoto} onRemoveImage={removeMedicinePhoto} onEditLabelInformation={setLabelInfoMedicine} canManageInventory={authRole === 'owner'} canManagePublic={authRole === 'owner'} />}
         {active === 'Sales' && authRole === 'owner' && <Transactions kind="Sales" records={sales} onRecord={() => openTransaction('sale')} />}
         {active === 'Sales' && authRole === 'staff' && <StaffSales medicines={medicines} canViewInventory={staffPermissions.includes('inventory')} onRecord={() => openTransaction('sale')} onSearchInventory={() => navigateToSection('Inventory')} onViewOutOfStock={() => navigateToSection('Out of stock')} />}
         {active === 'Bills' && authRole === 'owner' && <Bills sales={sales} purchases={purchases} onPrintBill={printBill} onRecordSale={() => openTransaction('sale')} onRecordPurchase={() => openTransaction('purchase')} />}
@@ -1543,15 +1657,17 @@ function App() {
           onExportStore={exportStoreData}
           onExportCustomer={exportCustomerData}
         />}
+        {active === 'Recall registry' && authRole === 'platform_admin' && <PlatformAdmin />}
       </div>
     </main>
+    {phoneVerificationOpen && <PhoneVerification user={authUser} onClose={() => setPhoneVerificationOpen(false)} />}
     {modal && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setModal(false) }}><form className="medicine-modal" onSubmit={addMedicine}>
       <div className="modal-heading"><div><span className="section-eyebrow">INVENTORY</span><h2>Add a medicine</h2></div><button type="button" className="icon-button" onClick={() => setModal(false)} aria-label="Close"><Icon name="close" /></button></div>
       <label>Medicine name<input autoFocus required value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="e.g. Paracetamol 500mg" /></label>
       <div className="form-row"><label>Brand<input value={form.brand} onChange={(event) => setForm({ ...form, brand: event.target.value })} placeholder="Brand name" /></label><label>Company<input value={form.company} onChange={(event) => setForm({ ...form, company: event.target.value })} placeholder="Manufacturer" /></label></div>
       <div className="form-row"><label>Category<select value={form.category} onChange={(event) => setForm({ ...form, category: event.target.value })}>{['Pain relief', 'Antibiotic', 'Vitamin', 'Allergy', 'Diabetes', 'Other'].map((value) => <option key={value}>{value}</option>)}</select></label><label>Units in stock<input type="number" min="0" value={form.stock} onChange={(event) => setForm({ ...form, stock: event.target.value })} placeholder="0" /></label></div>
       <label>Unit price<input type="number" min="0" step="0.01" value={form.price} onChange={(event) => setForm({ ...form, price: event.target.value })} placeholder="₹ 0.00" /></label>
-      {authRole === 'owner' && <><label className="privacy-consent"><input type="checkbox" checked={Boolean(form.publicListed)} onChange={(event) => setForm({ ...form, publicListed: event.target.checked })} /><span>List this medicine in the customer catalog when the public storefront is enabled.</span></label><label className="privacy-consent"><input type="checkbox" checked={Boolean(form.prescriptionRequired)} onChange={(event) => setForm({ ...form, prescriptionRequired: event.target.checked })} /><span>Prescription required. Customer requests remain pending pharmacist review.</span></label></>}
+      {authRole === 'owner' && <><label className="privacy-consent"><input type="checkbox" checked={Boolean(form.publicListed)} onChange={(event) => setForm({ ...form, publicListed: event.target.checked })} /><span>List this medicine in the customer catalog when the public storefront is enabled.</span></label><label className="privacy-consent"><input type="checkbox" checked={Boolean(form.prescriptionRequired)} onChange={(event) => setForm({ ...form, prescriptionRequired: event.target.checked })} /><span>Prescription required. Only synthetic testing may simulate review; production dispensing remains disabled.</span></label></>}
       <div className="modal-actions"><button type="button" className="secondary-button" onClick={() => setModal(false)}>Cancel</button><button type="submit" className="primary-button"><Icon name="plus" size={16} /> Add to inventory</button></div>
     </form></div>}
     {labelInfoMedicine && <MedicineLabelInformationDialog medicine={labelInfoMedicine} isDemoMode={isDevAuthUser(authUser)} onClose={() => setLabelInfoMedicine(null)} onSave={saveMedicineLabelInformation} />}
@@ -1637,7 +1753,7 @@ function Overview({ medicines, sales, stockCount, lowStock, outOfStock, orderCou
       </>}
     </div>
     {!isStaff && <section className="panel prescription-review-dashboard-card">
-      <div><span className="panel-kicker">PHARMACIST REVIEW · AA</span><h2>Prescription review queue</h2><p>Open Online orders to review prescription requests, compare uploaded photos with extracted details, and check the queue’s feature status. This workflow is controlled by the backend <code>FEATURE_PRESCRIPTION_SCAN</code> flag, which is off by default.</p></div>
+      <div><span className="panel-kicker">SYNTHETIC TESTS · NOT CLINICAL REVIEW</span><h2>Prescription review simulation</h2><p>{isLocalDemoBuild() ? 'Open Online orders to view synthetic review records and test local-only mock decisions. No prescription image is uploaded, extracted, or clinically reviewed.' : <>Open Online orders to simulate test-only prescription workflow states. Development and allowlisted staging only; mock decisions do not verify a pharmacist or authorize dispensing. Production keeps this workflow disabled via <code>FEATURE_PRESCRIPTION_SCAN</code>.</>}</p></div>
       <div className="prescription-review-dashboard-actions">
         <button type="button" className="secondary-button" onClick={() => setActive('Online orders')}>Open Online orders <Icon name="arrow" size={14} /></button>
         <button type="button" className="secondary-button" onClick={() => setActive('Feature status')}>View feature status <Icon name="arrow" size={14} /></button>
@@ -1653,14 +1769,14 @@ function Overview({ medicines, sales, stockCount, lowStock, outOfStock, orderCou
       <section className="panel attention-panel">
         <div className="panel-heading"><div><span className="panel-kicker">A FRIENDLY REMINDER</span><h2>Stock to look at</h2></div><button className="more-button" onClick={() => setActive('Out of stock')}>See all <Icon name="arrow" size={14} /></button></div>
         <div className="attention-summary"><div className="attention-counter">{outOfStock.length + lowStock.length}<span>items</span></div><div className="attention-summary-copy"><strong>{outOfStock.length + lowStock.length ? 'Some shelves need a look.' : 'Your stock looks good.'}</strong><span>Based on quantities currently saved.</span></div></div>
-        <div className="attention-list">{[...outOfStock, ...lowStock].slice(0, 3).map((item) => <div className="attention-row" key={item.id}><MedicineThumb tone={item.tone} icon={item.icon} /><div className="attention-medicine"><strong>{item.name}</strong><span>{item.brand} · {item.company}</span></div><span className={`stock-badge ${item.stock === 0 ? 'stock-zero' : 'stock-low'}`}>{item.stock === 0 ? 'Out of stock' : `${item.stock} left`}</span></div>)}</div>
+        <div className="attention-list">{[...outOfStock, ...lowStock].slice(0, 3).map((item) => <div className="attention-row" key={item.id}><MedicineProductImage medicineId={item.id} name={item.name} imageUrl={item.image_url} imageAvailable={item.image_available} variant="compact" /><div className="attention-medicine"><strong>{item.name}</strong><span>{item.brand} · {item.company}</span></div><span className={`stock-badge ${item.stock === 0 ? 'stock-zero' : 'stock-low'}`}>{item.stock === 0 ? 'Out of stock' : `${item.stock} left`}</span></div>)}</div>
         <button className="restock-button" onClick={() => setActive('Out of stock')}>Review stock list <Icon name="arrow" size={15} /></button>
       </section>
     </div>
     {isStaff ? <div className="lower-grid">
       <section className="panel best-panel staff-lookup-card"><div className="panel-heading"><div><span className="panel-kicker">STOCK LOOKUP</span><h2>Find a medicine</h2></div><span className="stat-icon icon-mint"><Icon name="search" size={17} /></span></div><p>Search the store inventory to check current stock and the listed customer price.</p><button className="secondary-button" onClick={() => setActive('Inventory')}>Search medicine stock <Icon name="arrow" size={14} /></button></section>
     </div> : <div className="lower-grid">
-      <section className="panel best-panel"><div className="panel-heading"><div><span className="panel-kicker">YOUR INVENTORY</span><h2>Top sellers</h2></div><button className="more-button" onClick={() => setActive('Inventory')}>Inventory <Icon name="arrow" size={14} /></button></div>{medicines.slice().sort((a, b) => b.sales - a.sales).slice(0, 3).map((item, index) => <div className="best-row" key={item.id}><span className="rank-number">0{index + 1}</span><MedicineThumb tone={item.tone} icon={item.icon} /><div className="best-name"><strong>{item.name}</strong><span>{item.brand} · {item.category}</span></div><div className="best-sales"><strong>{item.sales}</strong><span>units sold</span></div><span className="mini-trend">↗</span></div>)}{!medicines.length && <div className="empty-state"><strong>No inventory yet</strong><p>Add medicines to start tracking stock.</p></div>}</section>
+      <section className="panel best-panel"><div className="panel-heading"><div><span className="panel-kicker">YOUR INVENTORY</span><h2>Top sellers</h2></div><button className="more-button" onClick={() => setActive('Inventory')}>Inventory <Icon name="arrow" size={14} /></button></div>{medicines.slice().sort((a, b) => b.sales - a.sales).slice(0, 3).map((item, index) => <div className="best-row" key={item.id}><span className="rank-number">0{index + 1}</span><MedicineProductImage medicineId={item.id} name={item.name} imageUrl={item.image_url} imageAvailable={item.image_available} variant="compact" /><div className="best-name"><strong>{item.name}</strong><span>{item.brand} · {item.category}</span></div><div className="best-sales"><strong>{item.sales}</strong><span>units sold</span></div><span className="mini-trend">↗</span></div>)}{!medicines.length && <div className="empty-state"><strong>No inventory yet</strong><p>Add medicines to start tracking stock.</p></div>}</section>
       <section className="insight-card"><div className="insight-glow"></div><span className="insight-label"><Icon name="spark" size={14} /> STORE INSIGHTS</span><h2>{bestMedicine ? <>A small insight,<br /><em>from your data.</em></> : <>Start with<br /><em>your store data.</em></>}</h2><p>{bestMedicine ? `${bestMedicine.name} is currently your top seller with ${bestMedicine.sales} units sold.` : 'Add inventory and record sales to see useful operational summaries here.'}</p><button className="insight-link" onClick={() => setActive('AI insights')}>Explore your insights <Icon name="arrow" size={15} /></button><div className="insight-decoration">✳</div></section>
     </div>}
     <div className="overview-footnote"><span><i className="live-dot"></i> Your workspace is up to date</span><span>Figures are calculated from your saved records.</span></div>
@@ -1676,6 +1792,26 @@ function MedicineThumb({ tone = 'mint', icon = 'pill' }) {
   return <span className={`medicine-thumb thumb-${tone}`}><Icon name={icon} size={17} /></span>
 }
 
+function MedicinePhotoUpload({ medicine, onUpload, onRemove }) {
+  const inputId = useId()
+  return <div className="medicine-photo-controls">
+    <label className="medicine-photo-upload" htmlFor={inputId}>
+      {medicine.image_available ? 'Replace pack photo' : 'Add pack photo'}
+      <input
+        id={inputId}
+        type="file"
+        accept="image/jpeg,image/png,image/webp"
+        onChange={(event) => {
+          const file = event.currentTarget.files?.[0]
+          if (file) void onUpload(medicine.id, file)
+          event.currentTarget.value = ''
+        }}
+      />
+    </label>
+    {medicine.image_available && <button className="medicine-photo-remove" type="button" onClick={() => void onRemove(medicine.id)}>Remove photo</button>}
+  </div>
+}
+
 function StaffSales({ medicines, canViewInventory, onRecord, onSearchInventory, onViewOutOfStock }) {
   const availableCount = medicines.filter((medicine) => medicine.stock > 0 && !medicine.prescription_required).length
   const outOfStockCount = medicines.filter((medicine) => medicine.stock === 0).length
@@ -1689,7 +1825,7 @@ function StaffSales({ medicines, canViewInventory, onRecord, onSearchInventory, 
   </>
 }
 
-function Inventory({ medicines, query, setQuery, onSearch, category, setCategory, sort, setSort, isOut, isDemoMode, onAdd, onDelete, onTogglePublic, onEditLabelInformation, canManageInventory, canManagePublic }) {
+function Inventory({ medicines, query, setQuery, onSearch, category, setCategory, sort, setSort, isOut, isDemoMode, onAdd, onDelete, onTogglePublic, onUploadImage, onRemoveImage, onEditLabelInformation, canManageInventory, canManagePublic }) {
   const categories = ['All categories', 'Pain relief', 'Antibiotic', 'Vitamin', 'Allergy', 'Diabetes', 'Other']
   const categoryOptions = categories.map((value) => {
     const count = value === 'All categories'
@@ -1715,7 +1851,7 @@ function Inventory({ medicines, query, setQuery, onSearch, category, setCategory
     { value: 'stock', label: 'Lowest stock', description: 'Show the fewest units first' },
   ]
   return <>
-    <PageHeading eyebrow={isOut ? 'INVENTORY · RESTOCKING' : 'YOUR SHELVES, AT A GLANCE'} title={isOut ? 'Out of stock' : 'Medicine inventory'} description={isOut ? 'A list of essentials that could use a restock.' : canManageInventory ? 'Search and manage your medicine catalog, quantities, and listed prices.' : 'Search medicines and check current stock and listed customer prices.'} action={canManageInventory && <button className="primary-button" onClick={onAdd}><Icon name="plus" size={16} /> Add medicine</button>} />
+    <PageHeading eyebrow={isOut ? 'INVENTORY · RESTOCKING' : 'YOUR SHELVES, AT A GLANCE'} title={isOut ? 'Out of stock' : 'Medicine inventory'} description={isOut ? 'A list of essentials that could use a restock.' : canManageInventory ? 'Search and manage your medicine catalog, quantities, listed prices, and product photos.' : 'Search medicines and check current stock and listed customer prices.'} action={canManageInventory && <button className="primary-button" onClick={onAdd}><Icon name="plus" size={16} /> Add medicine</button>} />
     <div className="inventory-summary"><div><span className="inventory-summary-icon"><Icon name="box" size={18} /></span><strong>{medicines.length}</strong><span>{isOut ? 'medicines to restock' : 'medicines shown'}</span></div><span className="summary-separator"></span><div><span className="inventory-summary-icon summary-attention"><Icon name="alert" size={18} /></span><strong>{medicines.filter((item) => item.stock <= 20).length}</strong><span>need attention</span></div><span className="inventory-updated"><i className="live-dot"></i> Updated just now</span></div>
     <section className="panel inventory-panel">
       <div className="inventory-toolbar" data-tour-target={isOut ? 'Out of stock' : 'Inventory'}>
@@ -1728,7 +1864,8 @@ function Inventory({ medicines, query, setQuery, onSearch, category, setCategory
           <div className="sort-control"><span>Sort by</span><FilterSelect label="Sort medicines" value={canManageInventory ? sort : sort === 'stock' ? 'stock' : 'name'} options={sortOptions} onChange={setSort} suggestion={{ value: 'stock', label: 'Review lowest stock', description: 'Prioritize medicines with fewer units' }} /></div>
         </div>
       </div>
-      <div className="table-scroll"><table className="data-table"><thead><tr><th>MEDICINE</th><th>COMPANY / BRAND</th><th>CATEGORY</th><th>IN STOCK</th><th>UNIT PRICE</th>{canManageInventory && <th>SALES</th>}<th>EXPIRY</th><th>MEDICINE INFORMATION</th>{canManagePublic && <th>PUBLIC LISTING</th>}{canManageInventory && <th></th>}</tr></thead><tbody>{medicines.map((item) => <tr key={item.id}><td><div className="medicine-cell"><MedicineThumb tone={item.tone} icon={item.icon} /><div><strong>{item.name}</strong><span>{item.generic}</span></div></div></td><td><div className="company-cell"><strong>{item.company}</strong><span>{item.brand}</span></div></td><td><span className="category-chip">{item.category}</span></td><td><span className={`stock-value ${item.stock === 0 ? 'stock-text-zero' : item.stock <= 20 ? 'stock-text-low' : ''}`}><i></i>{item.stock === 0 ? 'Out of stock' : `${item.stock} units`}</span></td><td className="price-cell">{money(item.price)}</td>{canManageInventory && <td><span className="sales-count">{item.sales} <small>units</small></span></td>}<td className="expiry-cell">{item.expiry}</td><td className="medicine-info-cell"><div className="medicine-info-actions"><MedicineLabelInformation information={item.label_information} medicineName={item.name} />{canManageInventory && <button className="text-button" type="button" onClick={() => onEditLabelInformation(item)}>{isDemoMode ? 'Preview info workflow' : item.label_information ? 'Review / edit' : 'Add verified info'}</button>}</div></td>{canManagePublic && <td><label className="public-listing-control"><input type="checkbox" checked={Boolean(item.public_listed)} onChange={(event) => onTogglePublic(item.id, event.target.checked)} aria-label={`${item.public_listed ? 'Unlist' : 'List'} ${item.name} ${item.public_listed ? 'from' : 'in'} public store`} />{item.public_listed ? 'Listed' : 'List'}</label></td>}{canManageInventory && <td><button className="row-delete" title="Remove medicine" aria-label={`Remove ${item.name}`} onClick={() => onDelete(item.id)}><Icon name="close" size={16} /></button></td>}</tr>)}</tbody></table>
+      {canManagePublic && <p className="medicine-photo-policy-note">Only upload a clear photo of the exact product packaging that you own or are licensed to use. Photos on listed products are publicly visible; do not include customer details or prescription labels.</p>}
+      <div className="table-scroll"><table className="data-table"><thead><tr><th>MEDICINE</th><th>COMPANY / BRAND</th><th>CATEGORY</th><th>IN STOCK</th><th>UNIT PRICE</th>{canManageInventory && <th>SALES</th>}<th>EXPIRY</th><th>MEDICINE INFORMATION</th>{canManagePublic && <th>PUBLIC LISTING</th>}{canManageInventory && <th></th>}</tr></thead><tbody>{medicines.map((item) => <tr key={item.id}><td><div className="medicine-cell"><MedicineProductImage medicineId={item.id} name={item.name} imageUrl={item.image_url} imageAvailable={item.image_available} variant="compact" /><div className="medicine-cell-copy"><strong>{item.name}</strong><span>{item.generic}</span>{canManagePublic && (item.public_listed ? <MedicinePhotoUpload medicine={item} onUpload={onUploadImage} onRemove={onRemoveImage} /> : <small className="product-photo-hint">List this medicine to add a public pack photo.</small>)}</div></div></td><td><div className="company-cell"><strong>{item.company}</strong><span>{item.brand}</span></div></td><td><span className="category-chip">{item.category}</span></td><td><span className={`stock-value ${item.stock === 0 ? 'stock-text-zero' : item.stock <= 20 ? 'stock-text-low' : ''}`}><i></i>{item.stock === 0 ? 'Out of stock' : `${item.stock} units`}</span></td><td className="price-cell">{money(item.price)}</td>{canManageInventory && <td><span className="sales-count">{item.sales} <small>units</small></span></td>}<td className="expiry-cell">{item.expiry}</td><td className="medicine-info-cell"><div className="medicine-info-actions"><MedicineLabelInformation information={item.label_information} medicineName={item.name} />{canManageInventory && <button className="text-button" type="button" onClick={() => onEditLabelInformation(item)}>{isDemoMode ? 'Preview info workflow' : item.label_information ? 'Review / edit' : 'Add verified info'}</button>}</div></td>{canManagePublic && <td><label className="public-listing-control"><input type="checkbox" checked={Boolean(item.public_listed)} onChange={(event) => onTogglePublic(item.id, event.target.checked)} aria-label={`${item.public_listed ? 'Unlist' : 'List'} ${item.name} ${item.public_listed ? 'from' : 'in'} public store`} />{item.public_listed ? 'Listed' : 'List'}</label></td>}{canManageInventory && <td><button className="row-delete" title="Remove medicine" aria-label={`Remove ${item.name}`} onClick={() => onDelete(item.id)}><Icon name="close" size={16} /></button></td>}</tr>)}</tbody></table>
       {medicines.length === 0 && <div className="empty-state"><span className="empty-icon"><Icon name="search" size={22} /></span><strong>No medicines found</strong><p>Try changing your search or category filter.</p></div>}</div>
       <div className="table-footer"><span>Showing <strong>{medicines.length}</strong> medicines</span><span>{canManageInventory ? 'Sales ranked by units sold' : 'Select a medicine to record its current sale'}</span></div>
     </section>
@@ -2304,7 +2441,7 @@ function Connections({ medicines, onPurchase }) {
     {suppliers.length > 0 ? <div className="supplier-list">{suppliers.map((supplier, index) => <article className={`panel supplier-card supplier-tone-${index % 4}`} key={supplier.company}>
       <div className="supplier-card-top"><span className="supplier-icon"><Icon name="cart" size={19} /></span><span className={`supplier-priority priority-${index % 4}`}>{supplier.items.some((item) => item.stock === 0) ? 'Out of stock' : 'Running low'}</span></div>
       <div className="supplier-heading" data-tour-target={index === 0 ? 'Connections' : undefined}><div><span className="panel-kicker">SUGGESTED SUPPLIER</span><h2>{supplier.company}</h2></div><span className="supplier-medicine-count">{supplier.items.length} {supplier.items.length === 1 ? 'medicine' : 'medicines'} to review</span></div>
-      <div className="supplier-medicines">{supplier.items.slice(0, 4).map((medicine) => <div className="supplier-medicine" key={medicine.id}><MedicineThumb tone={medicine.tone} icon={medicine.icon} /><div className="supplier-medicine-copy"><strong>{medicine.name}</strong><span>{medicine.brand} · {medicine.sales} sold</span></div><span className={`stock-badge ${medicine.stock === 0 ? 'stock-zero' : 'stock-low'}`}>{medicine.stock === 0 ? 'Out of stock' : `${medicine.stock} left`}</span></div>)}</div>
+      <div className="supplier-medicines">{supplier.items.slice(0, 4).map((medicine) => <div className="supplier-medicine" key={medicine.id}><MedicineProductImage medicineId={medicine.id} name={medicine.name} imageUrl={medicine.image_url} imageAvailable={medicine.image_available} variant="compact" /><div className="supplier-medicine-copy"><strong>{medicine.name}</strong><span>{medicine.brand} · {medicine.sales} sold</span></div><span className={`stock-badge ${medicine.stock === 0 ? 'stock-zero' : 'stock-low'}`}>{medicine.stock === 0 ? 'Out of stock' : `${medicine.stock} left`}</span></div>)}</div>
       {supplier.items.length > 4 && <span className="supplier-extra">and {supplier.items.length - 4} more low-stock medicines</span>}
       <div className="supplier-actions">{supplier.site ? <a className="secondary-button" href={supplierSearchUrl(supplier.site, supplier.items[0].name)} target="_blank" rel="noreferrer"><Icon name="search" size={15} /> Search on {supplier.site.name} site <Icon name="arrow" size={13} /></a> : <a className="secondary-button" href={`https://www.google.com/search?q=${encodeURIComponent(`${supplier.company} ${supplier.items[0].name} official website`)}`} target="_blank" rel="noreferrer"><Icon name="search" size={15} /> Search supplier online <Icon name="arrow" size={13} /></a>}<button className="primary-button" onClick={() => onPurchase(supplier.company, supplier.items[0].id)}><Icon name="plus" size={15} /> Record purchase</button></div>
       <span className="supplier-site-note">{supplier.site ? `Search is limited to ${supplier.site.domain}; availability is not verified.` : 'No official company domain configured; opening a general web search.'}</span>

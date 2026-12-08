@@ -3,7 +3,7 @@ import base64
 import os
 import unittest
 from types import SimpleNamespace
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from unittest.mock import Mock, patch
 
@@ -17,14 +17,18 @@ from fastapi import HTTPException, Request, Response
 from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import ValidationError
 
-from app.auth import AuthenticatedUser, get_current_user, get_verified_user, require_customer, require_owner
-from app.database import get_tenant_db
+from app.auth import AuthenticatedUser, _local_development_user, get_current_user, get_verified_user, require_customer, require_owner, require_platform_admin
+from app.database import get_customer_db, get_platform_admin_db, get_tenant_db
 from app.main import (
     CustomerChatInput,
+    ClinicVerificationApplicationInput,
+    ClinicVerificationReviewInput,
     PublicCatalogSearchInput,
     CustomerRequestInput,
     NearbyCatalogSearchInput,
     MedicineLabelInformationInput,
+    MedicineRecallInput,
+    MedicineRecallStatusInput,
     OrderStatusInput,
     PrescriptionReviewDecisionInput,
     PrivacySettingsInput,
@@ -59,6 +63,9 @@ from app.main import (
     disable_api_response_caching,
     suggest_public_medicines,
     record_transaction,
+    set_medicine_recall_status,
+    submit_clinic_verification_application,
+    review_clinic_verification_application,
     invite_staff,
     update_staff_permissions,
 )
@@ -199,6 +206,327 @@ class ApiSecurityTests(unittest.TestCase):
         self.assertEqual(user.name, "Store owner")
         self.assertEqual(user.role, "owner")
         self.assertEqual(user.actor_uid, "store-1")
+
+    @patch("app.auth.verify_id_token")
+    def test_platform_admin_claim_requires_mfa_and_maps_to_separate_role(self, verify):
+        credentials = HTTPAuthorizationCredentials(
+            scheme="Bearer", credentials="admin-token"
+        )
+        verify.return_value = {
+            "uid": "admin-1",
+            "email": "admin@example.test",
+            "email_verified": True,
+            "platform_admin": True,
+            "firebase": {"sign_in_second_factor": "phone"},
+        }
+
+        user = get_current_user(credentials)
+
+        self.assertEqual(user.role, "platform_admin")
+        self.assertEqual(user.uid, "admin-1")
+        self.assertIs(require_platform_admin(user), user)
+
+        verify.return_value["firebase"] = {"sign_in_provider": "password"}
+        with self.assertRaises(HTTPException) as raised:
+            get_current_user(credentials)
+        self.assertEqual(raised.exception.status_code, 403)
+        self.assertIn("Multi-factor authentication", raised.exception.detail)
+
+    def test_non_admin_cannot_satisfy_platform_admin_dependency(self):
+        user = AuthenticatedUser(
+            uid="customer-1",
+            email="customer@example.test",
+            name=None,
+            role="customer",
+        )
+        with self.assertRaises(HTTPException) as raised:
+            require_platform_admin(user)
+        self.assertEqual(raised.exception.status_code, 403)
+
+    def test_platform_admin_database_context_is_transaction_local_and_separate(self):
+        admin = AuthenticatedUser(
+            uid="admin-1",
+            email="admin@example.test",
+            name=None,
+            actor_uid="admin-1",
+            role="platform_admin",
+        )
+        session = Mock()
+
+        result = get_platform_admin_db(admin, session)
+
+        self.assertIs(result, session)
+        statement = str(session.execute.call_args.args[0])
+        self.assertIn("app.platform_admin", statement)
+        self.assertNotIn("app.user_id", statement)
+
+        with self.assertRaises(RuntimeError):
+            get_platform_admin_db(
+                AuthenticatedUser(
+                    uid="store-1",
+                    email="owner@example.test",
+                    name=None,
+                    role="owner",
+                ),
+                Mock(),
+            )
+
+    def test_synthetic_platform_admin_requires_both_backend_development_gates(self):
+        with patch.dict(
+            os.environ,
+            {"APP_ENV": "development", "DEV_AUTH_BYPASS": "true"},
+        ):
+            local_admin = _local_development_user("local-dev-platform-admin-session")
+            self.assertIsNotNone(local_admin)
+            self.assertEqual(local_admin.role, "platform_admin")
+
+        with patch.dict(
+            os.environ,
+            {"APP_ENV": "production", "DEV_AUTH_BYPASS": "true"},
+        ):
+            self.assertIsNone(
+                _local_development_user("local-dev-platform-admin-session")
+            )
+
+    def test_recall_input_requires_https_source_and_normalizes_country_code(self):
+        recall = MedicineRecallInput(
+            country_code="in",
+            medicine_name="  Synthetic tablet ",
+            recall_reason="  Synthetic test reason ",
+            source_title="Synthetic source",
+            source_url="https://example.test/recall",
+        )
+        self.assertEqual(recall.country_code, "IN")
+        self.assertEqual(recall.medicine_name, "Synthetic tablet")
+        self.assertEqual(recall.recall_reason, "Synthetic test reason")
+
+        for unsafe_url in ("http://example.test/recall", "https://user:pass@example.test/recall"):
+            with self.subTest(source_url=unsafe_url):
+                with self.assertRaises(ValidationError):
+                    MedicineRecallInput(
+                        medicine_name="Synthetic tablet",
+                        recall_reason="Synthetic test reason",
+                        source_title="Synthetic source",
+                        source_url=unsafe_url,
+                    )
+
+        with self.assertRaises(ValidationError):
+            MedicineRecallInput(
+                country_code="IND",
+                medicine_name="Synthetic tablet",
+                recall_reason="Synthetic test reason",
+                source_title="Synthetic source",
+                source_url="https://example.test/recall",
+            )
+
+    def test_recall_status_change_writes_audit_event(self):
+        admin = AuthenticatedUser(
+            uid="admin-1",
+            email="admin@example.test",
+            name=None,
+            actor_uid="admin-1",
+            role="platform_admin",
+        )
+        recall = SimpleNamespace(
+            id=17,
+            country_code="IN",
+            medicine_name="Synthetic tablet",
+            manufacturer=None,
+            batch_number=None,
+            recall_reason="Synthetic test reason",
+            source_title="Synthetic source",
+            source_url="https://example.test/recall",
+            effective_date=None,
+            is_active=True,
+            created_by="admin-1",
+            created_at=datetime.now(timezone.utc),
+            updated_at=None,
+        )
+        db = Mock()
+        db.get.return_value = recall
+
+        with patch("app.main.require_feature"):
+            result = set_medicine_recall_status(
+                17,
+                MedicineRecallStatusInput(is_active=False),
+                admin,
+                db,
+            )
+
+        self.assertFalse(recall.is_active)
+        self.assertFalse(result["is_active"])
+        audit_event = next(
+            call.args[0]
+            for call in db.add.call_args_list
+            if hasattr(call.args[0], "action")
+        )
+        self.assertEqual(audit_event.recall_id, 17)
+        self.assertEqual(audit_event.actor_uid, "admin-1")
+        self.assertEqual(audit_event.action, "deactivated")
+        self.assertEqual(audit_event.details, {"was_active": True, "is_active": False})
+        db.commit.assert_called_once()
+
+    def test_clinic_verification_input_accepts_metadata_only_and_rejects_file_bytes(self):
+        body = ClinicVerificationApplicationInput(
+            business_type="pharmacy",
+            legal_name="  Synthetic Pharmacy ",
+            license_number="  LIC-123 ",
+            license_expires_on=date.today(),
+            document_media_type="application/pdf",
+            document_size_bytes=1024,
+        )
+        self.assertEqual(body.legal_name, "Synthetic Pharmacy")
+        self.assertEqual(body.license_number, "LIC-123")
+
+        with self.assertRaises(ValidationError):
+            ClinicVerificationApplicationInput(
+                business_type="pharmacy",
+                legal_name="Synthetic Pharmacy",
+                license_number="LIC-123",
+                license_expires_on=date.today(),
+                document_media_type="application/pdf",
+                document_size_bytes=1024,
+                document_bytes=b"not accepted",
+            )
+        with self.assertRaises(ValidationError):
+            ClinicVerificationApplicationInput(
+                business_type="pharmacy",
+                legal_name="Synthetic Pharmacy",
+                license_number="LIC-123",
+                license_expires_on=date.today(),
+                document_media_type="application/pdf",
+                document_size_bytes=10 * 1024 * 1024 + 1,
+            )
+        with self.assertRaises(ValidationError):
+            ClinicVerificationReviewInput(status="mock_rejected")
+
+    def test_clinic_verification_submission_stores_only_metadata_and_audits(self):
+        owner = AuthenticatedUser(
+            uid="store-1",
+            email="owner@example.test",
+            name=None,
+            actor_uid="owner-1",
+            role="owner",
+        )
+        body = ClinicVerificationApplicationInput(
+            business_type="clinic",
+            legal_name="Synthetic Clinic",
+            license_number="CLINIC-123",
+            license_expires_on=date.today(),
+            document_media_type="image/png",
+            document_size_bytes=5000,
+        )
+        db = Mock()
+        db.get.return_value = None
+
+        with patch.dict(os.environ, {"APP_ENV": "development"}), patch(
+            "app.main.APP_ENV", "development"
+        ), patch("app.main.require_feature"):
+            result = submit_clinic_verification_application(body, owner, db)
+
+        application = db.add.call_args_list[0].args[0]
+        audit_event = db.add.call_args_list[1].args[0]
+        self.assertEqual(application.store_id, owner.uid)
+        self.assertEqual(application.status, "submitted")
+        self.assertTrue(application.is_mock)
+        self.assertEqual(application.document_size_bytes, 5000)
+        self.assertFalse(hasattr(application, "document_bytes"))
+        self.assertEqual(audit_event.action, "submitted")
+        self.assertEqual(audit_event.actor_uid, "owner-1")
+        self.assertTrue(result["is_mock"])
+        self.assertEqual(result["application"]["status"], "submitted")
+        db.commit.assert_called_once()
+
+    def test_clinic_verification_submission_rejects_duplicate_pending_application(self):
+        owner = AuthenticatedUser(
+            uid="store-1",
+            email="owner@example.test",
+            name=None,
+            role="owner",
+        )
+        db = Mock()
+        db.get.return_value = SimpleNamespace(status="submitted")
+        body = ClinicVerificationApplicationInput(
+            business_type="pharmacy",
+            legal_name="Synthetic Pharmacy",
+            license_number="LIC-123",
+            license_expires_on=date.today(),
+            document_media_type="application/pdf",
+            document_size_bytes=1024,
+        )
+
+        with patch.dict(os.environ, {"APP_ENV": "development"}), patch(
+            "app.main.APP_ENV", "development"
+        ), patch("app.main.require_feature"):
+            with self.assertRaises(HTTPException) as raised:
+                submit_clinic_verification_application(body, owner, db)
+
+        self.assertEqual(raised.exception.status_code, 409)
+        db.commit.assert_not_called()
+
+    def test_clinic_verification_review_rejects_expired_license_and_audits_valid_mock_decision(self):
+        admin = AuthenticatedUser(
+            uid="admin-1",
+            email="admin@example.test",
+            name=None,
+            actor_uid="admin-1",
+            role="platform_admin",
+        )
+        application = SimpleNamespace(
+            store_id="store-1",
+            business_type="pharmacy",
+            legal_name="Synthetic Pharmacy",
+            license_number="LIC-123",
+            license_expires_on=date.today(),
+            document_media_type="application/pdf",
+            document_size_bytes=1024,
+            mock_document_ref="mock-ref",
+            status="submitted",
+            review_note=None,
+            reviewed_by=None,
+            submitted_at=datetime.now(timezone.utc),
+            reviewed_at=None,
+        )
+        db = Mock()
+        db.get.return_value = application
+
+        with patch.dict(os.environ, {"APP_ENV": "development"}), patch(
+            "app.main.APP_ENV", "development"
+        ), patch("app.main.require_feature"):
+            result = review_clinic_verification_application(
+                "store-1",
+                ClinicVerificationReviewInput(status="mock_approved"),
+                admin,
+                db,
+            )
+
+        self.assertTrue(result["is_mock"])
+        self.assertEqual(application.status, "mock_approved")
+        audit_event = next(
+            call.args[0]
+            for call in db.add.call_args_list
+            if hasattr(call.args[0], "action")
+        )
+        self.assertEqual(audit_event.action, "mock_approved")
+        self.assertEqual(audit_event.actor_uid, "admin-1")
+        db.commit.assert_called_once()
+
+        application.status = "submitted"
+        application.license_expires_on = date.today() - timedelta(days=1)
+        db.reset_mock()
+        with patch.dict(os.environ, {"APP_ENV": "development"}), patch(
+            "app.main.APP_ENV", "development"
+        ), patch("app.main.require_feature"):
+            with self.assertRaises(HTTPException) as raised:
+                review_clinic_verification_application(
+                    "store-1",
+                    ClinicVerificationReviewInput(status="mock_approved"),
+                    admin,
+                    db,
+                )
+        self.assertEqual(raised.exception.status_code, 422)
+        self.assertEqual(application.status, "submitted")
+        db.commit.assert_not_called()
 
     @patch("app.auth.verify_id_token")
     def test_mfa_can_be_required_for_privileged_roles_when_enabled(self, verify):
@@ -566,6 +894,79 @@ class ApiSecurityTests(unittest.TestCase):
         _, parameters = session.execute.call_args.args
         self.assertEqual(parameters, {"user_id": "store-1", "actor_id": "staff-1"})
 
+    def test_staging_database_access_requires_allowlisted_synthetic_identity(self):
+        test_environment = {
+            "APP_ENV": "staging",
+            "ALLOW_SYNTHETIC_DATA": "true",
+            "SYNTHETIC_TEST_USER_IDS": "test-owner,test-customer,test-admin",
+        }
+        with patch.dict(os.environ, test_environment, clear=False):
+            owner_session = Mock()
+            get_tenant_db(
+                AuthenticatedUser(
+                    uid="test-owner",
+                    email="owner@example.test",
+                    name=None,
+                    role="owner",
+                ),
+                owner_session,
+            )
+            customer_session = Mock()
+            get_customer_db(
+                AuthenticatedUser(
+                    uid="test-customer",
+                    email="customer@example.test",
+                    name=None,
+                    role="customer",
+                ),
+                customer_session,
+            )
+            admin_session = Mock()
+            get_platform_admin_db(
+                AuthenticatedUser(
+                    uid="test-admin",
+                    email="admin@example.test",
+                    name=None,
+                    role="platform_admin",
+                ),
+                admin_session,
+            )
+            for dependency, user in (
+                (
+                    get_tenant_db,
+                    AuthenticatedUser(
+                        uid="real-owner",
+                        email="owner@example.test",
+                        name=None,
+                        role="owner",
+                    ),
+                ),
+                (
+                    get_customer_db,
+                    AuthenticatedUser(
+                        uid="real-customer",
+                        email="customer@example.test",
+                        name=None,
+                        role="customer",
+                    ),
+                ),
+                (
+                    get_platform_admin_db,
+                    AuthenticatedUser(
+                        uid="real-admin",
+                        email="admin@example.test",
+                        name=None,
+                        role="platform_admin",
+                    ),
+                ),
+            ):
+                with self.subTest(role=user.role):
+                    session = Mock()
+                    with self.assertRaises(HTTPException) as raised:
+                        dependency(user, session)
+                    self.assertEqual(raised.exception.status_code, 403)
+                    session.execute.assert_not_called()
+
     def test_api_responses_are_not_cached(self):
         request = Request(
             {
@@ -767,6 +1168,46 @@ class ApiSecurityTests(unittest.TestCase):
     def test_non_prescription_order_can_be_confirmed_after_review(self):
         order = SimpleNamespace(status="reviewing", requires_pharmacist_review=False)
         _validate_order_transition(order, "confirmed")
+
+    def test_production_cannot_simulate_pharmacist_approval_or_completion(self):
+        order = SimpleNamespace(status="reviewing", requires_pharmacist_review=True)
+        with patch.dict(os.environ, {"APP_ENV": "production"}, clear=False):
+            with self.assertRaises(HTTPException) as approval_error:
+                _validate_order_transition(
+                    order,
+                    "confirmed",
+                    pharmacist_review_completed=True,
+                )
+            self.assertEqual(approval_error.exception.status_code, 409)
+
+            completed_order = SimpleNamespace(
+                status="confirmed",
+                requires_pharmacist_review=False,
+            )
+            with self.assertRaises(HTTPException) as completion_error:
+                _validate_order_transition(completed_order, "completed")
+            self.assertEqual(completion_error.exception.status_code, 409)
+
+    def test_allowlisted_synthetic_staging_can_exercise_review_transitions(self):
+        order = SimpleNamespace(status="reviewing", requires_pharmacist_review=True)
+        with patch.dict(
+            os.environ,
+            {
+                "APP_ENV": "staging",
+                "ALLOW_SYNTHETIC_DATA": "true",
+                "SYNTHETIC_TEST_USER_IDS": "test-owner,test-customer",
+            },
+            clear=False,
+        ):
+            _validate_order_transition(
+                order,
+                "confirmed",
+                pharmacist_review_completed=True,
+            )
+            _validate_order_transition(
+                SimpleNamespace(status="confirmed", requires_pharmacist_review=False),
+                "completed",
+            )
 
     def test_chat_bot_reports_public_availability_and_prescription_review(self):
         medicine = SimpleNamespace(

@@ -7,6 +7,7 @@ RUN npm ci
 
 COPY index.html vite.config.js ./
 COPY public ./public
+COPY scripts ./scripts
 COPY src ./src
 
 # Identity Platform web configuration is public client configuration, not a credential.

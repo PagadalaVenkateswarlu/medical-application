@@ -2,15 +2,16 @@
 
 React/Vite frontend with Google Cloud Identity Platform and a FastAPI/PostgreSQL API. Identity Platform is the sole end-user authentication service; its compatible Firebase Web/Admin SDKs are client and server libraries, not a separate Firebase project or service. The deployment scaffold targets Google Cloud in Mumbai (`asia-south1`): GKE Autopilot, Cloud SQL for PostgreSQL, Artifact Registry, Secret Manager, and the Cloud SQL Auth Proxy.
 
-**This is deployment scaffolding, not authorization to store real customer or medicine-linked data.** There is no provisioned GCP project, verified production Identity Platform configuration, live PostgreSQL migration, restore test, independent security test, or legal review in this workspace. The backend has no field-level encryption. Customer contact information linked to a medicine sale can reveal health information. Start with synthetic staging data only.
+**This is deployment scaffolding, not authorization to store real customer or medicine-linked data.** There is no provisioned GCP project, verified production Identity Platform configuration, live PostgreSQL migration, restore test, independent security test, or legal review in this workspace. Prescription content and cabinet photos have field encryption when configured; customer contact, address, order, and chat data do not. Customer contact information linked to a medicine sale can reveal health information. Start with synthetic staging data only.
 
 The India/Andhra Pradesh launch checklist is available at [`/compliance.html`](./public/compliance.html). It is informational, not legal advice or proof of licensing; each store and the platform operator must obtain qualified review and required approvals before launch.
 
 ## What is implemented
 
-- Identity Platform email/password sign-up and sign-in, email verification, and password recovery. The API independently verifies Identity Platform ID tokens, revoked sessions, email verification, and account roles; MFA is not required by the app.
+- Identity Platform email/password sign-up and sign-in, email verification, and password recovery. Signed-in store and customer accounts can link a phone number after SMS OTP verification and use OTP to sign in later; the phone must belong to an existing account with a verified email, and phone-only accounts cannot access the API. Email sign-in remains available. The API independently verifies Identity Platform ID tokens, revoked sessions, email verification, and account roles. Platform administrators require a verified email and an MFA second-factor claim; other existing roles retain their current sign-in flow.
+- A feature-flagged private medicine cabinet supports manual medicine, strength, expiry-month, quantity, pack, storage, batch, and label-flag entry. After separate photo consent and encryption-key configuration, pack photos can be stored encrypted in PostgreSQL; revoking photo consent deletes them. Optional OCR uses local Tesseract on the API host and returns untrusted text for manual entry; it does not identify medicines or assess safety. The API returns a fail-closed safety assessment with configurable expiry thresholds and 30/7-day in-app expiry alerts when the cabinet is opened. These are not background notifications: SMS and remote push are unavailable. Local development suppresses order-email delivery by default; store requests remain visible in the dashboard. This is not a sharing/listing feature. Separate feature-gated admin panels manage manually entered recall records and a **synthetic-only mock clinic/pharmacy application workflow** in development or allowlisted staging, both with application audit events. Recall records are not checked against an authoritative live source and do not clear cabinet safety checks. The verification form sends only license metadata and selected-file MIME type/size; it does not upload file bytes or verify licensing. Mock decisions do not enable public listings or sharing. Country legal review, real license verification, background notifications, SMS, and remote push are not integrated.
 - React data access through the authenticated FastAPI API; the browser no longer connects directly to the database.
-- PostgreSQL models for stores, medicines, customers, sales, purchases, privacy requests, staff invitations, public order requests, and store/customer availability messages.
+- PostgreSQL models for stores, medicines, customers, sales, purchases, privacy requests, staff invitations, public order requests, store/customer availability messages, the isolated recall registry/audit log, and development mock clinic-verification applications/audit events.
 - A customer catalog at `/shop` with location-first search using current location, Google Maps/Places selection, or a city/locality. Customers can browse participating stores and listed availability before signing in; a verified customer email is required to send an order or sourcing request. Each store manages its own public profile. Customers do not enter a PIN code. Nearby search is one-time and limited to 25 km; public pharmacy coordinates are shown as map pins when owners enable their storefront and save coordinates. Raw customer coordinates are used only for the search request and are not saved to their account or database. Medicine-name suggestions are limited to public listings in the selected area; a high-confidence, unambiguous spelling match is offered for the customer to select, not silently substituted. Customers should confirm the exact product and strength with the pharmacy. Optional customer-opt-in Vertex AI matching can verify obvious spelling errors against retrieved local listing names; it does not match synonyms or suggest substitutes. Store-support replies are fixed server templates, not model-generated medical advice.
 - Medicine catalog searches use POST request bodies instead of URL query strings to avoid placing medicine terms and location data in browser history and routine URL access logs. Customer and owner pages use responsive layouts; production security headers allow the opt-in geolocation, screenshot-capture, and Google Maps flows.
 - When a medicine has no available local match, customers can search the wider web and send a sourcing request with a captured/uploaded screenshot, quantity, and full delivery details to a selected pharmacy in their region. The selected store's owner inbox checks for new requests every 15 seconds; order-alert email goes to the store's configured notification email or contact email when SendGrid is configured. The pharmacy reviews the request, prepares a manually priced bill with payment instructions, and the customer can download it from their account. No online payment is collected.
@@ -18,8 +19,9 @@ The India/Andhra Pradesh launch checklist is available at [`/compliance.html`](.
 - Tenant ownership predicates in API queries and PostgreSQL row-level security (RLS). Runtime connections must use the non-owner `app_runtime` role; the dedicated `app_retention` role is restricted to the scheduled retention job.
 - Transactional inventory changes, customer consent attestation and notice version, verified-request attestation for customer export/erasure, data exports, contact anonymization, audit history, and a suspended-by-default retention CronJob.
 - Owner-controlled, expiring staff invitations with server-verified Identity Platform custom claims and database-backed section grants. Owners can grant inventory access (Overview, Inventory, and Out of stock) and/or current non-prescription sales entry. The API enforces these grants; sales-only staff receive only currently sellable stock. Customer details, transaction history, bills, purchases, reports, privacy tools, and team management remain owner-only.
-- Non-root Docker images, HTTPS GKE Ingress scaffold, Workload Identity service accounts, Secret Manager CSI mounts, one-off migration Job, and Cloud Build image pipeline.
-- Capacitor Android and iOS project scaffolding that packages the shared React/Vite app. The mobile build requires HTTPS API and website origins; native-device authentication, location permission prompts, and store release still need physical-device testing and account-specific setup.
+- Owners can upload photos of exact medicine packs for publicly listed products. The API validates and converts JPEG/PNG/WebP uploads to WebP, limits input to 5 MB, and stores them in a dedicated Google Cloud Storage bucket. These product images are public marketplace content, not proof of stock or product equivalence; only upload assets with commercial-use rights and no patient/customer details.
+- Non-root Docker images, HTTPS GKE Ingress scaffold, Workload Identity service accounts, Secret Manager CSI mounts, one-off migration Job, and Cloud Build image pipeline. Cloud Build checks deployment region and rejects enabled development-auth bypass settings before backend tests and image builds.
+- Capacitor Android and iOS project scaffolding that packages the shared React/Vite app, including the customer storefront and owner/staff workspaces with role-based access. The mobile build requires HTTPS API and website origins; native-device authentication, location permission prompts, signing, store disclosures, and app review still need physical-device testing and account-specific setup.
 
 ## Guided product tour
 
@@ -30,6 +32,29 @@ The customer purchase-history view is an owner-only, read-only reference built f
 Safe AI expansion should stay operational: local or de-identified inventory demand and expiry summaries, with owner opt-in and explicit source data. Keep customer identity, contact, order, and health details out of model requests; do not add diagnosis, treatment, dose, or medicine-substitution features. Any new Vertex AI call needs a documented allowlist, fixed validated output, quotas, monitoring, and a non-AI fallback.
 
 ### Phase 0 AI and privacy foundation
+
+The private medicine cabinet requires `FEATURE_MEDICINE_CABINET=true` and
+migration `20261207_0023`. Expiry input accepts `MM/YYYY` and stores the final
+calendar day of that month; the previous ISO date format remains accepted for
+compatibility. Safety defaults use country `IN`, a 90-day minimum expiry window,
+and `MEDICINE_SHARE_COUNTRY_ALLOW_LISTINGS=false`. Country, threshold, and
+disclaimer can be configured per API deployment in `.env.example`, but
+enabling the country setting does not authorize redistribution. The admin
+recall registry requires migration `20261207_0024` and
+`FEATURE_MEDICINE_RECALL_ADMIN=true`. Access requires a trusted Identity
+Platform `platform_admin` custom claim and an MFA second-factor claim. Its
+manual records are not matched to cabinet items or verified against an
+authoritative source. No listing/transfer endpoint exists, and the API does
+not clear any item for sharing. Use synthetic data only and obtain
+country-specific legal/pharmacy review before changing policy or using real
+data. Migration `20261207_0025` adds a mock clinic/pharmacy application and
+audit queue for local development. It requires both
+`APP_ENV=development` and `FEATURE_CLINIC_VERIFICATION_MOCK=true`; the owner
+profile submits legal/license metadata and only the selected evidence file's
+MIME type and byte size. The file contents never leave the browser. The
+platform-admin review queue is MFA-protected, but mock approval is not real
+licensing verification and is never used by cabinet safety, listing, or
+transfer decisions. Keep the flag false outside local development.
 
 The API now exposes server-side feature states at `GET /api/features`; all
 roadmap flags default to disabled. Customer consent records and append-only
@@ -83,6 +108,8 @@ You need a Google account with permission to create a project and manage its bil
 ### 1. Prepare Identity Platform
 
 In the Google Cloud project, enable Identity Platform and the email/password provider, require verified email, and configure password reset and production email delivery. Do not require multi-factor authentication if users should sign in with email and password only. Add the exact production hostname (without `https://` or a path) to Identity Platform's authorized domains. Register a Web app in that same project and record its public `apiKey`, `authDomain`, `projectId`, and `appId` for the frontend build as `VITE_IDENTITY_PLATFORM_API_KEY`, `VITE_IDENTITY_PLATFORM_AUTH_DOMAIN`, `VITE_IDENTITY_PLATFORM_PROJECT_ID`, and `VITE_IDENTITY_PLATFORM_APP_ID`. These are public client settings from the Identity Platform project, not credentials. The `authDomain` is commonly `<project-id>.firebaseapp.com` and is not automatically the custom website hostname.
+
+To let signed-in users link a phone and later sign in with OTP, also enable the Identity Platform phone provider, configure SMS region policy and abuse protections/quotas, and keep each development/production hostname in the provider's authorized domains for reCAPTCHA. Users start phone verification from the store profile menu or the customer header; the existing verified email remains required for API access. Phone-only identities are rejected and removed after OTP verification where possible. SMS delivery is provider- and region-dependent and may incur charges. Test on the intended browser and Capacitor devices with synthetic accounts before enabling it for real users; this repository does not provision the provider or verify SMS deliverability.
 
 Configure sign-up abuse protections and restrict the Identity Platform web API key to the production hostname and required Identity Toolkit APIs where supported. The web config is public client configuration, not an Admin SDK credential. Do not download or use a service-account JSON key: the backend uses Application Default Credentials through Workload Identity.
 
@@ -198,7 +225,9 @@ Create Secret Manager secrets for the three database role usernames/passwords an
 
 ### 4. Enable APIs and create infrastructure
 
-Enable the Cloud Build, Cloud SQL Admin, Kubernetes Engine, Artifact Registry, Secret Manager, IAM Service Account Credentials, Compute Engine, Service Networking, and Vertex AI APIs. Grant the Cloud Build execution identity permission to push to the specific Artifact Registry repository. Create that Docker repository and a GKE Autopilot regional cluster in `asia-south1` attached to the VPC. Enable the GKE Secret Manager CSI integration. Configure private nodes/network access, restricted control-plane access, and appropriate cluster logging/monitoring. Create and test a Cloud Armor policy with appropriate WAF and rate-limit rules; the GKE Services reference its name through `__REQUIRED_CLOUD_ARMOR_POLICY__`.
+Enable the Cloud Build, Cloud SQL Admin, Kubernetes Engine, Artifact Registry, Secret Manager, IAM Service Account Credentials, Compute Engine, Service Networking, Cloud Storage, and Vertex AI APIs. Grant the Cloud Build execution identity permission to push to the specific Artifact Registry repository. Create that Docker repository and a GKE Autopilot regional cluster in `asia-south1` attached to the VPC. Enable the GKE Secret Manager CSI integration. Configure private nodes/network access, restricted control-plane access, and appropriate cluster logging/monitoring. Create and test a Cloud Armor policy with appropriate WAF and rate-limit rules; the GKE Services reference its name through `__REQUIRED_CLOUD_ARMOR_POLICY__`.
+
+Create a dedicated `asia-south1` Cloud Storage bucket for public medicine product photos. Enable uniform bucket-level access, grant `allUsers` the `Storage Object Viewer` role only on this bucket, and grant the API Workload Identity only `Storage Object Creator` and `Storage Object Deleter` on this bucket. Public access prevention must allow this bucket policy; do not weaken controls on other buckets. Set `MEDICINE_IMAGE_BUCKET` in the API ConfigMap. Never store prescriptions, customer uploads, or private documents in this public bucket. Test image upload, replacement, unlisting, and deletion using synthetic products before publishing the web client.
 
 Reserve a **global** static external IP and note both its name and address; the Ingress manifest uses the name. For example, after selecting the correct project with `gcloud config set project PROJECT_ID`:
 
@@ -218,7 +247,7 @@ gcloud builds submit --config cloudbuild.yaml `
   --substitutions=_ARTIFACT_REPOSITORY=medicine-images,_IDENTITY_PLATFORM_API_KEY=YOUR_WEB_API_KEY,_IDENTITY_PLATFORM_AUTH_DOMAIN=YOUR_AUTH_DOMAIN,_IDENTITY_PLATFORM_PROJECT_ID=YOUR_PROJECT_ID,_IDENTITY_PLATFORM_APP_ID=YOUR_WEB_APP_ID,_GOOGLE_MAPS_API_KEY=YOUR_RESTRICTED_MAPS_KEY,_GOOGLE_MAPS_MAP_ID=YOUR_MAP_ID .
 ```
 
-The command runs backend tests/compile checks, frontend lint/build, then pushes both images. Record the unique `BUILD_ID` from the build result; it is the image tag used by the manifests. Identity Platform and restricted Maps web values are public client settings; do not put database credentials or private keys in substitutions.
+The command runs the release-policy guard, backend tests/compile checks, frontend audit/lint/build, then pushes both images. Run the standard-library-only policy check locally with `python scripts/check_release_policy.py`. The check validates the configured `asia-south1` deployment references and rejects enabled development-auth bypass flags; it does not prove provisioned resource locations or data residency. Record the unique `BUILD_ID` from the build result; it is the image tag used by the manifests. Identity Platform and restricted Maps web values are public client settings; do not put database credentials or private keys in substitutions.
 
 ### 6. Fill deployment placeholders and migrate
 
@@ -278,6 +307,24 @@ kubectl patch cronjob privacy-retention -n YOUR_NAMESPACE `
    These local roles are grant targets only. If you later run the API or retention job using these roles, configure them as login roles with separate strong passwords and apply the documented least-privilege grants. Do not use these local setup instructions for production; provision production roles and credentials as described in the deployment steps.
 3. Copy `.env.example` to `.env.local`; set the Identity Platform web app values in the `VITE_IDENTITY_PLATFORM_*` variables, restricted Maps key and map ID in `VITE_GOOGLE_MAPS_*`, and `VITE_API_BASE_URL=` (leave it blank to use Vite's `/api` proxy). Existing local `VITE_FIREBASE_*` values remain supported as a compatibility fallback; replace them with the Identity Platform names when updating your local configuration.
    For temporary local testing without email sign-in, set `VITE_DEV_AUTH_BYPASS=true` in `.env.local` and set `DEV_AUTH_BYPASS=true` in the backend process. The backend must also use `APP_ENV=development`; the two explicit flags are required. This creates fixed local owner/customer identities, not real accounts. Use only a local API and disposable test database—never use real customer data. Leave both flags false or unset outside local development.
+   For an isolated, writable mock-data run without PostgreSQL, the API, Identity Platform, Maps, or provider credentials, use the dedicated demo mode instead:
+
+   ```sh
+   npm run test:demo
+   npm run dev:demo
+   ```
+
+   Open `http://localhost:5174/` and choose a mock owner, staff, or platform-admin role; open `http://localhost:5174/shop`, choose **Browse mock demo**, and choose **Continue as mock customer**. The demo uses port 5174 so it can run alongside the regular development server on port 5173. Synthetic workspace, inventory, customer requests, cabinet records, and preferences persist in this browser. Use **Reset mock data** in the signed-in header to clear the local test state. Each browser profile and installed app has separate mock data.
+
+   The mock routes support local workflow testing across the implemented customer, owner, staff, and admin screens: listed-medicine search and requests, order review/manual mock billing, inventory and transactions, team permissions, profile settings, chat, privacy controls, cabinet/reminders/photo consent, fixture OCR/report text, prescription-review records, recall administration, and mock clinic verification. Photo blobs stay in this browser/app's IndexedDB and are **not encrypted**; mock OCR returns fixture text and does not inspect the selected image.
+
+   To test marketplace pack photos, sign in as the mock owner, open **Inventory**, upload a synthetic JPEG, PNG, or WebP (up to 5 MB) for a publicly listed demo medicine, then browse `/shop` as the mock customer. The photo is stored only in this browser's IndexedDB, is cleared by **Reset mock data**, and is not sent to GCP. For a deployed environment, product images require the separate public image bucket and API permissions described in the deployment section below; upload only images the shop has rights to use.
+
+   This is not a full simulation of every roadmap card. Features labeled scaffold or partial in **Feature status** remain incomplete or depend on a provider/clinical workflow; the mock UI cannot validate real OTP, external delivery, payment collection, AI/OCR accuracy, licensed interaction checking, clinical decisions, Maps, or Identity Platform. SMS, push, email, payments, AI, Maps, and Identity Platform are not contacted in the isolated demo. Never enter real personal/health information or fulfill demo orders. This is a local QA build only; never deploy or distribute it.
+
+   The deployed staging API can use synthetic records without the browser-only mock adapter. Use only a separate GCP project, Cloud SQL database, Kubernetes namespace, Identity Platform test users, and test-only secrets. Review the rendered config first with `kubectl kustomize deploy/k8s/staging`; replace every `__REQUIRED_...__` placeholder, set `SYNTHETIC_TEST_USER_IDS` to comma-separated test UIDs, and apply the staging overlay only after the staging checklist passes. The overlay enables synthetic-only prescription/clinic simulation and local notifications; its allowlist is required for those routes. Never put real customer or medical data in this environment.
+
+   Before a real web or mobile build, remove or set `VITE_DEV_AUTH_BYPASS`, `VITE_DEMO_BUILD`, and `VITE_LOCAL_DEMO_DATA` to `false` in `.env.local`. `npm run build` and `npm run mobile:build` now stop if any local-only flag is enabled; the release pipeline also rejects these flags.
 4. Open two PowerShell terminals. In terminal 1, start the frontend:
 
    ```powershell
@@ -318,7 +365,8 @@ not a separate native UI. Before a mobile build, set these values in
   referrer, and enable only Maps JavaScript API and Places API for that key.
 
 `npm run mobile:build` validates those settings, builds the web client, and
-synchronizes it into the native projects. To open the generated projects, use
+synchronizes it into the native projects; it does not sign or submit a store
+release. To open the generated projects, use
 Android Studio with `android/` and Xcode with `ios/App/`. The current app ID is
 derived from the existing store name; verify it is available and replace it
 with an identifier owned by your organization before publishing. The Identity
@@ -328,6 +376,26 @@ include `https://localhost` for native API requests. The Kubernetes ConfigMap
 includes this origin alongside the required production website placeholder.
 Use Node.js 24 or newer for Capacitor 9. Android builds require Android Studio
 and its Android SDK; iOS builds require macOS with full Xcode installed.
+
+After physical-device testing, create an Android App Bundle (`bundleRelease`)
+in Android Studio and sign it with an organization-controlled upload key; use
+Play App Signing and keep the key/password outside the repository. In Xcode,
+select the organization’s Team and bundle identifier, create an iOS Archive,
+validate it, then upload through Organizer/App Store Connect. Increment the
+platform version/build numbers for each submission. Complete the Play Console
+Data safety form, Apple privacy details, health-app declarations, age rating,
+store listing, screenshots, support contact, and privacy-policy URL using
+accurate counsel-reviewed disclosures. Neither an unsigned local build nor
+this repository proves store acceptance. Google/Apple developer enrollment,
+certificates, and review are external steps and are not performed by this code.
+
+For mock testing only, `npm run mobile:demo` builds the isolated demo-mode
+client and synchronizes it to Capacitor without requiring production API,
+Identity Platform, or Maps settings. Open the same Android Studio/Xcode
+projects and run a **debug** build. The demo build uses synthetic role
+selection and local-only data; it is not a production release. Do not install
+it over a production app or distribute/sign it for release. Run
+`npm run mobile:build` again before creating a real-data build.
 
 Test email/password sign-up, verification, password reset, session persistence,
 customer and owner roles, map/location search, upload fallbacks, and API error
@@ -344,12 +412,13 @@ Apple/Google developer accounts, and app review are separate release steps.
 - For an incorrect email/password message, verify the account exists in the configured Identity Platform project, confirm Email/Password is enabled, and use **Forgot password?** if necessary. Accounts created in a different project cannot sign in here.
 - In Google Cloud Console, confirm you are inspecting the same project ID configured as `VITE_IDENTITY_PLATFORM_PROJECT_ID`. Check Identity Platform usage and project configuration for unusual request volume or a mismatched project.
 - Confirm Identity Platform and its email/password provider are enabled, email verification is configured, MFA is not required for password-only access, and the current development or production hostname is an authorized domain.
+- For phone linking, also confirm the phone provider is enabled, SMS is allowed for the destination country under the project's SMS region policy, the host is authorized for reCAPTCHA, and the project has available SMS quota. Phone linking does not permit phone-only API sessions.
 - This app no longer enrolls or verifies authenticators and the API accepts verified email/password tokens without an MFA claim. If sign-in returns `auth/multi-factor-auth-required`, the Identity Platform project still requires MFA or the account has an enrolled factor. A project administrator must disable the project requirement and remove any enrolled factor for that account using Identity Platform's supported account-management tools; this code cannot change settings in your Google Cloud project. Also verify the web API key restrictions and authorized hostname.
 - The frontend synchronously prevents overlapping authentication submissions in one browser tab. This reduces accidental duplicate requests but is not a replacement for Identity Platform abuse protections or server-side rate limiting.
 
 ### Real account data
 
-The store workspace has no demo or sample-data mode. Signing in requires an Identity Platform account with verified email and email/password credentials, and the workspace loads only from the authenticated API and PostgreSQL. If Identity Platform, the API, or the database is unavailable, the app displays an error instead of substituting sample data. A newly created store account starts with an empty workspace until you add inventory.
+Outside local demo development, the store workspace loads only from the authenticated API and PostgreSQL; it does not silently substitute sample data when a provider or database is unavailable. Local demos require explicit development-only auth bypass and are visibly marked; the offline workspace and the clinic, recall, and medicine-cabinet previews are read-only. The optional database-backed seed scripts are documented in the backend README. Synthetic staging is allowed only with an isolated staging project/database, `APP_ENV=staging`, the dedicated staging overlay, and an explicit allowlist of test Identity Platform UIDs. It must never share production identities or data.
 
 ## Existing Supabase/local data
 
@@ -361,7 +430,7 @@ This deployment uses a new PostgreSQL schema. It does **not** migrate Supabase r
 - Customer contact, address, order, and chat data are not application-encrypted. Cloud SQL managed encryption at rest and encrypted proxy transport are not a substitute for field-level encryption, key lifecycle controls, or legal review.
 - Customer consent is an operator attestation and stored timestamp/version, not proof that a customer understood or agreed. Identity verification for customer requests is also an operator attestation. Do not treat these checkboxes as automatic legal compliance.
 - Owners must keep their shop's address details in the owner profile. Customer search and order forms no longer require a separate PIN entry; the shop's PIN remains owner-maintained address metadata.
-- Customer order requests are not a checkout: there is no payment capture, stock reservation, delivery scheduling, email invoice delivery, or customer data deletion workflow. Screenshots are stored with the private order record and shown only in the customer's and assigned store's authorized order views. Prescription uploads and automated pharmacist verification are not enabled; a responsible pharmacist must review eligible requests before confirming. Set and review medicine prescription flags accurately.
+- Customer order requests are not a checkout: there is no payment capture, stock reservation, delivery scheduling, email invoice delivery, or customer data deletion workflow. Screenshots are stored with the private order record and shown only in the customer's and assigned store's authorized order views. Prescription photo/review routes, where explicitly enabled in development or allowlisted synthetic staging, are test-only: uploads use synthetic records, AI extraction is skipped, and mock review decisions do not verify a pharmacist or authorize real dispensing. Production keeps these routes disabled and blocks prescription-required order confirmation/completion. Keep regulated-medicine flows disabled until qualified pharmacy/legal review and all required controls are complete.
 - Optional AI matching requires explicit customer opt-in and a verified customer account. Search/chat text plus up to 250 public catalog names are sent to the configured Vertex AI Gemini regional endpoint; no customer email, address, or order fields are included. The model can only return allowlisted local medicine IDs or a safe support-intent label; the server builds fixed responses from store data. Known medical-advice/symptom keywords are skipped, but keyword filtering is not complete moderation. Do not enter symptoms, diagnoses, or personal details. AI never recommends medicines or provides diagnosis, treatment, or dosing advice.
 - Medicine label summaries are not generated by AI and are displayed publicly only after a store owner submits the required pharmacist-review attestation, HTTPS manufacturer-insert link, and all four text sections. The attestation is not proof of pharmacist licensure or a guarantee of accuracy. Do not personalize label directions into dosing or treatment advice; users should check their exact product leaflet and seek professional advice.
 - Vertex AI use may incur charges. Configure quotas, budgets, and Cloud Armor rate limits before public use; budget alerts are not spending caps. Selecting `asia-south1` is not a guarantee of data residency or in-region processing. Review current Vertex AI terms, data controls, model availability, and legal requirements before processing customer data. A production GCP project and Vertex configuration have not been verified from this workspace.

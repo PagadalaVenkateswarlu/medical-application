@@ -34,10 +34,69 @@ FEATURE_ENV_VARS = {
     "pharmacist_copilot": "FEATURE_PHARMACIST_COPILOT",
     "agent_evals": "FEATURE_AGENT_EVALS",
     "advanced_security": "FEATURE_ADVANCED_SECURITY",
+    "medicine_recall_admin": "FEATURE_MEDICINE_RECALL_ADMIN",
+    "clinic_verification_mock": "FEATURE_CLINIC_VERIFICATION_MOCK",
 }
 
 _TRUE_VALUES = frozenset({"1", "true", "yes", "on"})
 _FALSE_VALUES = frozenset({"0", "false", "no", "off", ""})
+_SYNTHETIC_ONLY_FEATURES = frozenset(
+    {"prescription_scan", "clinic_verification_mock"}
+)
+
+
+def _environment_flag_enabled(name: str) -> bool:
+    return os.environ.get(name, "false").strip().casefold() in _TRUE_VALUES
+
+
+def synthetic_staging_configured() -> bool:
+    if os.environ.get("APP_ENV", "production").strip().casefold() != "staging":
+        return False
+    test_user_ids = {
+        value.strip()
+        for value in os.environ.get("SYNTHETIC_TEST_USER_IDS", "").split(",")
+        if value.strip()
+    }
+    return (
+        _environment_flag_enabled("ALLOW_SYNTHETIC_DATA")
+        and bool(test_user_ids)
+        and not any(
+            value.startswith(("__REQUIRED_", "YOUR_"))
+            for value in test_user_ids
+        )
+    )
+
+
+def synthetic_test_environment() -> bool:
+    environment = os.environ.get("APP_ENV", "production").strip().casefold()
+    return environment == "development" or synthetic_staging_configured()
+
+
+def require_synthetic_test_identity(user: object) -> None:
+    """Restrict staging-only synthetic records to explicitly listed test accounts."""
+    if not synthetic_test_environment():
+        raise HTTPException(
+            status_code=404,
+            detail="Synthetic test workflows are not available in this environment.",
+        )
+    if os.environ.get("APP_ENV", "production").strip().casefold() != "staging":
+        return
+    actor_uid = getattr(user, "actor_uid", None) or getattr(user, "uid", None)
+    test_user_ids = {
+        value.strip()
+        for value in os.environ.get("SYNTHETIC_TEST_USER_IDS", "").split(",")
+        if value.strip()
+    }
+    if not isinstance(actor_uid, str) or actor_uid not in test_user_ids:
+        raise HTTPException(
+            status_code=403,
+            detail="This account is not authorized for synthetic staging data.",
+        )
+
+
+def require_staging_synthetic_identity(user: object) -> None:
+    if os.environ.get("APP_ENV", "production").strip().casefold() == "staging":
+        require_synthetic_test_identity(user)
 
 
 class FeatureFlagConfigurationError(RuntimeError):
@@ -52,6 +111,8 @@ def feature_enabled(name: str) -> bool:
 
     raw_value = os.environ.get(variable, "false").strip().casefold()
     if raw_value in _TRUE_VALUES:
+        if name in _SYNTHETIC_ONLY_FEATURES and not synthetic_test_environment():
+            return False
         return True
     if raw_value in _FALSE_VALUES:
         return False

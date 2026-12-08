@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from datetime import datetime, timezone
 
 from sqlalchemy import delete, func, select, update
@@ -19,7 +20,21 @@ from app.models import (
 )
 
 
+def _require_approved_retention_policy() -> None:
+    if os.environ.get("RETENTION_POLICY_APPROVED", "").strip().casefold() not in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }:
+        raise RuntimeError(
+            "Retention is disabled until per-record periods and recovery behavior "
+            "are approved."
+        )
+
+
 def run_retention() -> dict[str, int]:
+    _require_approved_retention_policy()
     now = datetime.now(timezone.utc)
     customers_anonymized = 0
     transactions_deleted = 0

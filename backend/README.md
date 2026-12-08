@@ -1,10 +1,10 @@
 # FastAPI service
 
-The API is designed for Google Cloud Identity Platform ID tokens and PostgreSQL. It uses the compatible Firebase Admin SDK for token verification and account administration; no separate Firebase project or service is required. It does not expose a SQLite fallback. Store-owner, staff, and customer endpoints require a verified email and the appropriate account role. Staff section grants are stored on the owner-scoped invitation and checked by the API on workspace reads and sales writes; owner-only customer, financial-history, privacy, and team endpoints remain unavailable to staff. No MFA claim is required.
+The API is designed for Google Cloud Identity Platform ID tokens and PostgreSQL. It uses the compatible Firebase Admin SDK for token verification and account administration; no separate Firebase project or service is required. It does not expose a SQLite fallback. Store-owner, staff, and customer endpoints require a verified email and the appropriate account role. A phone number linked by SMS OTP is an additional identity credential only; phone-only API sessions are not supported. Staff section grants are stored on the owner-scoped invitation and checked by the API on workspace reads and sales writes; owner-only customer, financial-history, privacy, and team endpoints remain unavailable to staff. Platform administrators require a trusted `platform_admin` custom claim and an MFA second-factor claim; existing user roles do not require MFA by default.
 
 ## Local development
 
-1. Enable Identity Platform in a non-production Google Cloud project and enable email/password. Configure authorized domains and email verification; do not require MFA if password-only sign-in is desired.
+1. Enable Identity Platform in a non-production Google Cloud project and enable email/password. Configure authorized domains and email verification. Store and customer sign-in need not require MFA; platform-admin sessions are rejected by the API unless the verified ID token carries an MFA second-factor claim.
 2. Create a local PostgreSQL database. Connect to it as a database administrator and create the grant-target roles before applying migrations:
 
    ```sql
@@ -67,6 +67,72 @@ actor/resource metadata, not request bodies or clinical notes. Consent reads
 and changes are audited; future sensitive-record views/uploads must add audit
 events in their own API paths.
 
+The private cabinet is behind `FEATURE_MEDICINE_CABINET` (default false) and
+uses the owner-scoped `medicine_cabinet_items` RLS policy. Migration
+`20261207_0023` adds quantity, package/storage condition, batch, and medicine
+flags while leaving existing values unknown rather than assuming old records
+are sealed or safe. The safety engine defaults to country `IN`, a configurable
+90-day expiry threshold, and no listing permission. `MEDICINE_SHARE_COUNTRY_ALLOW_LISTINGS`
+is a policy switch only; it is not legal approval and does not create sharing
+routes. No authoritative recall feed or real clinic verification exists, so
+the API returns a blocking recall-check-unavailable reason for every cabinet
+item. The admin-only manual recall registry is not connected to cabinet
+matching or safety decisions. It requires migration `20261207_0024`,
+`FEATURE_MEDICINE_RECALL_ADMIN=true`, a verified `platform_admin` custom claim,
+and an MFA second-factor claim. Recall sources use HTTPS but are not
+independently validated or authoritative.
+
+Migration `20261207_0025` adds a **local development-only mock clinic and
+pharmacy verification workflow**. Set both `APP_ENV=development` and
+`FEATURE_CLINIC_VERIFICATION_MOCK=true` for local tests. Synthetic staging
+may enable it only with `APP_ENV=staging`, `ALLOW_SYNTHETIC_DATA=true`, and
+the configured `SYNTHETIC_TEST_USER_IDS` allowlist; use the isolated staging
+overlay and test identities only. The owner profile form records business/
+license metadata plus the selected file's MIME type and size only.
+File bytes, filenames, and document contents are never sent or stored. The
+admin queue requires the verified `platform_admin` claim and MFA. Its mock
+decisions do not verify a license, populate a trusted-clinic status, change
+medicine-safety results, or enable public listing/sharing/transfer routes.
+Production must keep the flag false. Cabinet entries are manual.
+Cabinet item responses include an `expiry_reminder` object in the 30-day
+window (8–30 days remaining) or 7-day window (0–7 days remaining), and `null`
+outside those windows. The customer UI displays these when the cabinet is
+opened; there is no background job or SMS/remote-push delivery.
+
+Migration `20261216_0026` adds encrypted cabinet-photo storage with an
+independent `medicine_cabinet_photo` consent. Photos are encrypted with the
+AES-256-GCM keyring configured by `PRESCRIPTION_ENCRYPTION_KEY_FILE`, stored
+in PostgreSQL, and scoped by customer RLS. Photo access is audited. Revoking
+photo consent deletes the photos; deleting an item or cabinet consent deletes
+its associated photo. The UI will not upload a photo without the separate
+consent. Local OCR uses the `tesseract` executable on the API host (`eng`
+language); it does not call an external service, and extracted text is a
+temporary, untrusted draft that the customer must verify and enter manually.
+The API container installs Tesseract. For local macOS development, install it
+with `brew install tesseract`. Set `PRESCRIPTION_ENCRYPTION_KEY_FILE` to the
+existing keyring file outside the repository. If the keyring or executable is
+unavailable, the API reports that capability as unavailable and rejects the
+relevant operation; it never stores an unencrypted fallback.
+
+Migration `20261217_0027` adds optional owner-managed public medicine-pack
+photos. The owner can upload only for a publicly listed medicine; the API
+accepts JPEG/PNG/WebP up to 5 MB, validates the bytes, strips metadata by
+re-encoding to WebP, and writes versioned objects to the dedicated
+`MEDICINE_IMAGE_BUCKET`. The bucket is intentionally public-read because
+catalog images are public, while the API Workload Identity receives only
+object-create/delete permissions on that bucket. Configure a separate bucket
+with uniform bucket-level access and a bucket-scoped `allUsers` object-viewer
+binding; do not place prescriptions or customer/private uploads there. Owners
+must have commercial rights to each uploaded image and must not include
+customer labels or personal information. The local demo stores mock pack
+photos in browser IndexedDB only and never contacts Cloud Storage.
+
+Order requests continue to appear in the owner dashboard. In
+`APP_ENV=development`, order-alert email delivery defaults to local-only even
+if SendGrid credentials are present. Set `ORDER_NOTIFICATION_MODE=provider`
+only when intentionally testing the external email provider. SMS and remote
+push adapters are not configured.
+
 `FEATURE_PRESCRIPTION_SCAN` defaults to false. While it is off, customers
 cannot upload prescriptions and the owner review queue is unavailable. The
 owner's Online orders page displays this disabled state; after applying the
@@ -80,9 +146,10 @@ enabled, mutation requests are limited per bearer subject or client IP, and
 the API adds stricter cache and browser security headers. Privileged roles can
 optionally require an MFA second-factor claim with
 `ADVANCED_SECURITY_REQUIRE_MFA=true`; choose roles with
-`ADVANCED_SECURITY_MFA_ROLES=owner,staff`. The app cannot verify or enroll
-Identity Platform authenticators; configure and test MFA in Identity Platform
-before enabling this setting. These controls are additive and do not replace
+`ADVANCED_SECURITY_MFA_ROLES=owner,staff`. Platform administrators always
+require an MFA second-factor claim independently of this optional setting.
+The app cannot enroll Identity Platform authenticators; configure and test MFA
+in Identity Platform before provisioning platform-admin claims. These controls are additive and do not replace
 Cloud Armor, distributed rate limiting, key management, restore testing or a
 professional security assessment.
 
@@ -108,6 +175,24 @@ To explore the store sections before onboarding real customers, run `scripts/see
 
 The fixture store, medicine names, contact values, customer records, requests, messages, and financial entries are synthetic and visibly marked `DEMO`. The sample storefront is enabled only in the local database. No notification email or external request is sent by the seed script. Keep this database disposable and separate from any environment that contains real customer data; do not enable development authentication or seed fixtures in staging or production.
 
+For the private medicine cabinet, set `FEATURE_MEDICINE_CABINET=true` in the
+local API environment and run `scripts/seed_medicine_cabinet_demo.py` with the
+same database settings. It also requires `APP_ENV=development`,
+`DEV_AUTH_BYPASS=true`, and the loopback `medicine_demo` database with the
+non-owner `app_runtime` role. It inserts synthetic examples for expiry,
+opened/refrigerated packs, prescription review, and unknown details. It never
+creates a consent record; grant cabinet consent explicitly in the local app to
+view the fixtures. It refuses to mix fixtures with other cabinet records.
+Sharing stays blocked, and no real provider keys or external services are used.
+
+The local admin panel is available using the synthetic platform-admin role
+only when both `VITE_DEV_AUTH_BYPASS=true` in the Vite development client and
+`APP_ENV=development` plus `DEV_AUTH_BYPASS=true` in the API are set. Set
+`FEATURE_MEDICINE_RECALL_ADMIN=true` and apply migration `20261207_0024` to
+exercise it. Never enable the development role or this workflow with real
+data. Production custom claims must be assigned only by a trusted
+Identity Platform administrator after MFA enrollment and operational review.
+
 ## Production
 
 Use the provided Docker and GKE scaffold. The API builds its SQLAlchemy URL from the mounted `DB_USER_FILE`/`DB_PASSWORD_FILE`, database host/name, and the Cloud SQL Auth Proxy endpoint. Do not put database credentials in ConfigMaps or frontend variables. Use a distinct non-owner `app_runtime` PostgreSQL login for the API, `medicine_migrator` only for Alembic, and `app_retention` only for the suspended retention Job. Keep `app_runtime` non-superuser, without `BYPASSRLS`, and without ownership of RLS-protected tables.
@@ -122,10 +207,9 @@ The API sets `app.user_id` transaction-locally from a verified Identity Platform
 - Optional AI assist is off by default and requires explicit customer opt-in plus a verified customer account. Exact database matches stay local. For a no-match search, the API first retrieves spelling-close listings from the selected area, enforces any requested strength and dosage form, and sends only the sanitized product-name words plus up to 40 public listing names to Gemini for structured ID verification. Only IDs from those retrieved listings can be returned; synonyms, substitutions, and generated medical advice are disallowed. Store-support intents use fixed local rules. Raw chat text is never sent; if a customer chat includes a possible medicine name, only the sanitized matching words and retrieved public listings may be sent under the same opt-in. Unmatched query text, customer identity, contact details, addresses, and orders are not included in model requests. The medicine name itself can reveal sensitive information, so matching remains opt-in. Medical/symptom keyword checks are not complete moderation, and customers are told not to enter symptoms or personal details. AI matching does not search the internet.
 - Customers can submit non-binding catalog or medicine-sourcing requests, including a private screenshot and delivery details. The assigned store can issue a manual bill with item prices, delivery, tax, and payment instructions; no payment is captured online. Request creation rejects a store outside the customer's selected city/locality and PIN.
 - Sourcing screenshots are stored on the private order record in PostgreSQL and exposed only to the requesting customer and assigned store. There is no object-storage lifecycle, automated image scanning, or prescription-file workflow.
-- A feature-gated prescription-photo workflow stores uploads with AES-256-GCM field encryption only after explicit `prescription_scan` consent. The backend does not send prescription photos to Claude or another AI provider. The customer adds catalog items separately, the assigned pharmacist reviews the encrypted photo beside the request, and the original is deleted immediately after approval/rejection or after 30 days pending review. Configure `PRESCRIPTION_ENCRYPTION_KEY_FILE` as a JSON keyring with `active_version` and 32-byte base64 keys. Key rotation and backup restoration remain operator responsibilities.
-- Prescription-required requests cannot be confirmed until a responsible pharmacist explicitly attests to review. This app does not verify pharmacist credentials or automate prescription review.
+- Prescription photo and review routes are simulation-only in development and allowlisted synthetic staging. Synthetic uploads skip external AI extraction; mock decisions do not verify pharmacist credentials or authorize dispensing. Production disables the routes, rejects prescription-required catalog orders, and blocks confirmation/completion where pharmacist review is required. Do not enter real prescription/medical records; keep regulated flows disabled pending qualified pharmacy/legal review and the required controls. Any encrypted-media configuration does not mean these workflows are production-ready.
 - Order notification email is optional and contains only a prompt to review the owner dashboard; order/customer data and invoices are not sent by email. When configured, the selected store's notification email is used, falling back to its contact email. The owner inbox polls for new requests every 15 seconds while open. Customer bills are downloadable from their account.
-- The new customer order/chat tables use RLS for owner/customer access and the retention job can delete aged requests/messages using the configured customer retention period.
+- The new customer order/chat tables use RLS for owner/customer access. The retention job is suspended and also refuses to access the database unless `RETENTION_POLICY_APPROVED=true`; do not set this flag until counsel-approved retention periods and operational controls are in place.
 - Customer identity data and linked medicine sales are highly sensitive. Do not use real data until cross-tenant isolation, consent, retention, deletion, backups, and incident-response paths pass staging tests and qualified legal review. Email/password-only authentication is a security tradeoff; use a unique strong password, verified email, and abuse protections.
 - API responses are marked `no-store` and include browser hardening headers. The frontend security policy does not load third-party fonts; it explicitly permits same-origin location and display capture for the optional nearby-pharmacy and screenshot flows.
 - Vertex AI requests use the API workload's Google credentials, not an API key. Configure `VERTEX_AI_LOCATION` and `VERTEX_AI_MODEL`, enable `aiplatform.googleapis.com`, grant only the API workload identity `roles/aiplatform.user`, and set budget, quota, and Cloud Armor protections before public use. Vertex AI billing is usage-based; budgets are alerts, not hard caps. A regional endpoint is not a data-residency guarantee. Review current model availability and Google Cloud data-use terms before processing customer data.

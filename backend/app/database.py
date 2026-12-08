@@ -9,7 +9,13 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import URL
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
-from app.auth import AuthenticatedUser, get_current_user, require_customer
+from app.auth import (
+    AuthenticatedUser,
+    get_current_user,
+    require_customer,
+    require_platform_admin,
+)
+from app.feature_flags import require_staging_synthetic_identity
 
 def _read_secret_file(path_variable: str) -> str:
     path = os.environ.get(path_variable)
@@ -78,6 +84,7 @@ def get_tenant_db(
     user: AuthenticatedUser = Depends(get_current_user),
     session: Session = Depends(get_db),
 ) -> Session:
+    require_staging_synthetic_identity(user)
     user_id = getattr(user, "uid", None)
     if not user_id:
         raise RuntimeError("Tenant database access requires an authenticated user.")
@@ -95,6 +102,7 @@ def get_customer_db(
     user: AuthenticatedUser = Depends(require_customer),
     session: Session = Depends(get_db),
 ) -> Session:
+    require_staging_synthetic_identity(user)
     session.execute(
         text(
             "select set_config('app.user_id', :user_id, true), "
@@ -102,4 +110,15 @@ def get_customer_db(
         ),
         {"user_id": user.uid, "actor_id": user.actor_uid or user.uid},
     )
+    return session
+
+
+def get_platform_admin_db(
+    user: AuthenticatedUser = Depends(require_platform_admin),
+    session: Session = Depends(get_db),
+) -> Session:
+    require_staging_synthetic_identity(user)
+    if user.role != "platform_admin":
+        raise RuntimeError("Platform administrator database access requires an authenticated admin.")
+    session.execute(text("select set_config('app.platform_admin', 'true', true)"))
     return session

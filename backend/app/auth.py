@@ -116,6 +116,13 @@ def _local_development_user(token: str) -> AuthenticatedUser | None:
             actor_uid="local-dev-customer",
             role="customer",
         ),
+        "local-dev-platform-admin-session": AuthenticatedUser(
+            uid="local-dev-platform-admin",
+            email="dev-platform-admin@local.test",
+            name="Local development platform admin",
+            actor_uid="local-dev-platform-admin",
+            role="platform_admin",
+        ),
     }
     return users.get(token)
 
@@ -157,6 +164,19 @@ def _get_authenticated_user(
     if claims.get("email_verified") is not True:
         raise HTTPException(status_code=403, detail="Verify your email address before continuing.")
     actor_uid = str(claims["uid"])
+    if claims.get("platform_admin") is True:
+        if not _mfa_claim_present(claims):
+            raise HTTPException(
+                status_code=403,
+                detail="Multi-factor authentication is required for platform administrators.",
+            )
+        return AuthenticatedUser(
+            uid=actor_uid,
+            email=str(claims.get("email", "")),
+            name=claims.get("name"),
+            actor_uid=actor_uid,
+            role="platform_admin",
+        )
     role = claims.get("store_role", "owner")
     if role == "owner":
         store_uid = actor_uid
@@ -215,4 +235,12 @@ def require_customer(
 ) -> AuthenticatedUser:
     if user.role != "customer":
         raise HTTPException(status_code=403, detail="A verified customer account is required.")
+    return user
+
+
+def require_platform_admin(
+    user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+) -> AuthenticatedUser:
+    if user.role != "platform_admin":
+        raise HTTPException(status_code=403, detail="Platform administrator access is required.")
     return user

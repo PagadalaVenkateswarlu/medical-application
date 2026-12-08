@@ -5,8 +5,12 @@
   "type": "module",
   "scripts": {
     "dev": "vite --host 0.0.0.0 --port 5173",
-    "build": "vite build",
+    "dev:demo": "node scripts/run-demo.mjs dev",
+    "build": "node scripts/build-production.mjs",
+    "build:demo": "node scripts/run-demo.mjs build",
     "mobile:build": "node scripts/build-mobile.mjs",
+    "mobile:demo": "node scripts/build-mobile-demo.mjs",
+    "test:demo": "node --test src/lib/localDemoApi.test.js scripts/production-build-policy.test.js",
     "lint": "oxlint",
     "preview": "vite preview --host 0.0.0.0 --port 4173"
   },

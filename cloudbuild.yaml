@@ -14,6 +14,7 @@ steps:
       - -c
       - |
         set -e
+        python scripts/check_release_policy.py
         python -m pip install --no-cache-dir -r backend/requirements.txt
         PYTHONPATH=backend python -m compileall -q backend/app backend/migrations
         PYTHONPATH=backend python -m alembic -c backend/alembic.ini upgrade head --sql >/dev/null

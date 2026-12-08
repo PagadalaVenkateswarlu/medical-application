@@ -14,11 +14,16 @@ import { apiRequest, publicApiRequest } from './lib/api'
 import { getAuthContinueUrl } from './lib/authContinueUrl'
 import { getCurrentPosition } from './lib/geolocation'
 import { getIdentityPlatformErrorMessage, identityPlatformAuth, isIdentityPlatformConfigured } from './lib/identityPlatform'
-import { loadFeatureFlags } from './lib/featureFlags'
+import { loadFeatureSettings } from './lib/featureFlags'
+import { isLocalDemoBuild, isLocalDemoMode } from './lib/localDemoMode'
+import MedicineCabinet from './MedicineCabinet'
+import MedicineProductImage from './MedicineProductImage'
+import PhoneVerification, { PhoneOtpSignIn } from './PhoneVerification'
 import { paletteOptions } from './lib/themePalettes'
 import { MedicalDisclaimer, TalkToPharmacist } from './MedicalSafety'
 import { FeatureAvailabilityGrid } from './FeatureAvailability'
 import MedicineLabelInformation from './MedicineLabelInformation'
+import ClinicVerificationApplication from './ClinicVerificationApplication'
 import { clearDevAuthSession, devAuthEnabled, getDevAuthUser, isDevAuthUser, startDevAuthSession } from './lib/devAuth'
 import GoogleLocationPicker from './GoogleLocationPicker'
 import './Storefront.css'
@@ -66,6 +71,11 @@ async function loadCatalog(query = '', region = '', aiAssist = false) {
     query: query.trim(),
     region: region.trim(),
     ai_assist: aiAssist,
+  }
+  if (isLocalDemoBuild()) {
+    const result = await publicApiRequest('/api/public/catalog', { method: 'POST', body })
+    if (!Array.isArray(result)) throw new Error('Medicine search returned an invalid catalog. Please try again.')
+    return result
   }
   if (aiAssist) {
     const result = await apiRequest('/api/public/catalog', { method: 'POST', body })
@@ -194,6 +204,9 @@ function CustomerThemeControls({ theme, palette, paletteOpen, paletteRef, onTogg
 }
 
 export function CustomerStorefront() {
+  const offlineDemo = isLocalDemoMode()
+  const [phoneVerificationOpen, setPhoneVerificationOpen] = useState(false)
+  const [phoneOtpOpen, setPhoneOtpOpen] = useState(false)
   const [catalog, setCatalog] = useState([])
   const [query, setQuery] = useState('')
   const [suggestionData, setSuggestionData] = useState(null)
@@ -236,6 +249,7 @@ export function CustomerStorefront() {
   const [aiAssist, setAiAssist] = useState(false)
   const [featureFlags, setFeatureFlags] = useState(null)
   const [featureFlagsError, setFeatureFlagsError] = useState('')
+  const [syntheticTestMode, setSyntheticTestMode] = useState(false)
   const [aiChatConsent, setAiChatConsent] = useState(false)
   const [aiChatConsentSubject, setAiChatConsentSubject] = useState('')
   const [aiChatConsentBusy, setAiChatConsentBusy] = useState(false)
@@ -292,10 +306,11 @@ export function CustomerStorefront() {
 
   useEffect(() => {
     let active = true
-    void loadFeatureFlags()
-      .then((result) => {
+    void loadFeatureSettings()
+      .then(({ features, syntheticTestMode: isSyntheticTestMode }) => {
         if (active) {
-          setFeatureFlags(result)
+          setFeatureFlags(features)
+          setSyntheticTestMode(isSyntheticTestMode)
           setFeatureFlagsError('')
         }
       })
@@ -303,7 +318,7 @@ export function CustomerStorefront() {
         if (active) setFeatureFlagsError(cause instanceof Error ? cause.message : 'AI settings could not be loaded.')
       })
     return () => { active = false }
-  }, [])
+  }, [account?.uid])
 
   useEffect(() => {
     if (!account) return undefined
@@ -1466,7 +1481,9 @@ export function CustomerStorefront() {
         body: { store_id: selectedPrescriptionStore, image_data: prescriptionImage },
       })
       setPrescriptionResult(result)
-      setMessage('The photo is encrypted and saved for pharmacist review. No AI transcription was performed.')
+      setMessage(offlineDemo
+        ? 'Mock scan record created on this device. The selected image was not uploaded or saved.'
+        : 'Synthetic test image saved encrypted. No AI transcription or clinical pharmacist review was performed.')
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Prescription upload is unavailable. Try again or ask a pharmacist.')
     } finally {
@@ -1585,7 +1602,17 @@ export function CustomerStorefront() {
         .catch((cause) => setError(cause instanceof Error ? cause.message : 'Could not load customer requests.'))
         .finally(() => setBusy(false))
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not start the local development session.')
+      setError(cause instanceof Error ? cause.message : isLocalDemoBuild() ? 'Could not start the mock demo session.' : 'Could not start the local development session.')
+    }
+  }
+
+  async function resetMockData() {
+    if (!window.confirm('Reset all synthetic demo data saved on this device?')) return
+    try {
+      await apiRequest('/api/demo/reset', { method: 'POST', body: {} })
+      window.location.reload()
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not reset mock data.')
     }
   }
 
@@ -1607,7 +1634,9 @@ export function CustomerStorefront() {
   const aiChatEnabled = Boolean(featureFlags?.ai_chat && featureFlags?.claude_catalog_match)
   const aiChatConsentActive = Boolean(account && aiChatConsent && aiChatConsentSubject === account.uid)
   const prescriptionConsentActive = Boolean(account && prescriptionConsent && prescriptionConsentSubject === account.uid)
-  const prescriptionScanEnabled = Boolean(featureFlags?.prescription_scan)
+  const prescriptionScanEnabled = Boolean(
+    featureFlags?.prescription_scan && (offlineDemo || syntheticTestMode),
+  )
   const reminderConsentActive = Boolean(account && reminderConsent && reminderConsentSubject === account.uid)
   const reminderEnabled = Boolean(featureFlags?.medication_reminders)
   const reportConsentActive = Boolean(account && reportConsent && reportConsentSubject === account.uid)
@@ -1644,15 +1673,17 @@ export function CustomerStorefront() {
       </div>
     </header>
     <section className="storefront-hero storefront-location-landing">
-      <p className="storefront-eyebrow">CUSTOMER STORE DIRECTORY</p>
-      <h1>Where are you looking<br />for <em>medicine?</em></h1>
-      <p>Choose your location first. Then search nearby pharmacies, compare reported availability and prices, and chat with a pharmacy.</p>
+      <div className="storefront-location-intro">
+        <p className="storefront-eyebrow">YOUR LOCAL PHARMACY MARKETPLACE</p>
+        <h1>Find a pharmacy<br />near <em>you.</em></h1>
+        <p>Discover participating pharmacies, compare their listed products, and contact the store directly. Start by choosing the area you want to search.</p>
+      </div>
       <section className="storefront-location-select" aria-label="Choose your search location">
-        <p className="storefront-eyebrow">CHOOSE YOUR LOCATION</p>
+        <p className="storefront-eyebrow">START WITH YOUR AREA</p>
         <div className="storefront-location-actions">
           <button type="button" className="storefront-button" onClick={useCurrentLocation} disabled={busy}>{busy ? 'Getting location…' : 'Use my current location'}</button>
           <button type="button" className="storefront-button secondary" onClick={() => { setShowMap(true); setError('') }} disabled={busy}>Search or pin a map location</button>
-          {devAuthEnabled && <button type="button" className="storefront-button secondary" onClick={browseLocalDemo} disabled={busy}>Browse local demo · Hyderabad</button>}
+          {devAuthEnabled && <button type="button" className="storefront-button secondary" onClick={browseLocalDemo} disabled={busy}>Browse mock demo · Hyderabad</button>}
         </div>
         <form className="storefront-area-search" onSubmit={chooseArea}>
           <label htmlFor="storefront-region">Or enter a city or locality</label>
@@ -1661,10 +1692,15 @@ export function CustomerStorefront() {
         <p className="storefront-location-privacy">Location access is optional. Coordinates selected from your device or map are used only for this search and are not saved to your account. Google Maps may process place searches.</p>
         {showMap && <GoogleLocationPicker selectedLocation={nearbyMode ? nearbyLocation : null} stores={catalog} onLocationSelect={chooseMapLocation} />}
       </section>
+      <div className="storefront-location-benefits" aria-label="How the marketplace works">
+        <article><span>01</span><div><h2>Choose your area</h2><p>Search a city or locality, use your current location, or pin a map area.</p></div></article>
+        <article><span>02</span><div><h2>Explore listed products</h2><p>Listings, availability, and prices are supplied by participating pharmacies and can change.</p></div></article>
+        <article><span>03</span><div><h2>Contact the pharmacy</h2><p>Ask the store to confirm details. This marketplace does not collect online payment.</p></div></article>
+      </div>
       {error && <p className="storefront-alert error" role="alert">{error}</p>}
       {message && <p className="storefront-alert" role="status">{message}</p>}
     </section>
-    <footer className="storefront-footer">Choose a search area to continue. Pharmacy listings and availability must be confirmed by the pharmacy.</footer>
+    <footer className="storefront-footer">Pharmacy listings and prices are provided by participating stores. Confirm current availability directly with the pharmacy.</footer>
   </main>
 
   return <main className={storefrontClassName}>
@@ -1681,15 +1717,16 @@ export function CustomerStorefront() {
           onTogglePalette={() => setPaletteOpen((open) => !open)}
           onChoosePalette={choosePalette}
         />
-        {account && <><span className="storefront-customer-name" id="customer-profile">{customerName}</span><button type="button" className="storefront-button secondary storefront-sign-out" onClick={customerSignOut}>Sign out</button></>}
+        {account && <><span className="storefront-customer-name" id="customer-profile">{customerName}</span>{featureFlags?.medicine_cabinet && <a className="storefront-button secondary" href="#medicine-cabinet">My cabinet</a>}{isLocalDemoMode() && <button type="button" className="storefront-button secondary" onClick={() => void resetMockData()}>Reset mock data</button>}<button type="button" className="storefront-button secondary" onClick={() => setPhoneVerificationOpen(true)}>{account.phoneNumber ? 'Phone verified' : 'Verify phone'}</button><button type="button" className="storefront-button secondary storefront-sign-out" onClick={customerSignOut}>Sign out</button></>}
         {!account && <a className="storefront-button secondary storefront-customer-signin" href="#customer-account">Customer sign in</a>}
       </div>
     </header>
+    {syntheticTestMode && !offlineDemo && <div className="storefront-demo-banner" role="status">SYNTHETIC TEST ENVIRONMENT — use dummy customer, order, and medical data only. Review actions are simulations and do not authorize dispensing.</div>}
     {(catalog.some(isDemoStore) || isDevAuthUser(account)) && <div className="storefront-demo-banner" role="note">
-      LOCAL DEMO DATA · Pharmacy listings, stock, and prices are synthetic. Do not rely on them for real orders or contact the sample pharmacy.
+      MOCK DEMO ONLY · Listings, account details, orders, cabinet records, and notifications are synthetic and saved only on this device. No SMS, push, payment, AI, or external OCR provider is contacted. Never use real customer information or fulfill demo requests.
     </div>}
     <section className="storefront-hero storefront-home-hero" id="storefront-home">
-      <p className="storefront-eyebrow">CUSTOMER STORE DIRECTORY</p>
+      <p className="storefront-eyebrow">LOCAL PHARMACY MARKETPLACE</p>
       <h1>{greeting}{account ? `, ${customerName}` : ''}.<br /><em>How can we help?</em></h1>
       <p>Search medicine listings in {locationLabel}, then confirm stock, strength, and price directly with the pharmacy.</p>
       <form className="storefront-search" onSubmit={search}>
@@ -1704,7 +1741,7 @@ export function CustomerStorefront() {
         <button type="button" onClick={() => searchInputRef.current?.focus()}>Search medicines</button>
         <button type="button" onClick={() => { document.getElementById('ai-assistant')?.scrollIntoView({ behavior: 'smooth' }); aiChatInputRef.current?.focus() }}>Ask AI about listed products</button>
         <a href={account ? '#customer-orders' : '#customer-account'}>View my requests</a>
-        <button type="button" onClick={() => { setChatStore(catalog[0]?.id || ''); setChatOpen(true) }}>Talk to a pharmacist</button>
+        <button type="button" onClick={() => { setChatStore(catalog[0]?.id || ''); setChatOpen(true) }}>Chat with a pharmacy</button>
       </nav>
       {activeCorrection && activeCorrection.toLocaleLowerCase() !== query.trim().toLocaleLowerCase() && <p className="storefront-medicine-correction" role="status">Possible spelling correction from local pharmacy listings: <button type="button" onClick={() => { setQuery(activeCorrection); setSuggestionFailure(null) }}>Use “{activeCorrection}”</button>. Confirm the medicine and strength with the pharmacy.</p>}
       {activeSuggestionFailure && <p className="storefront-suggestion-error" role="status">{activeSuggestionFailure}</p>}
@@ -1712,9 +1749,53 @@ export function CustomerStorefront() {
         <summary>How request data and medicine safety are handled</summary>
         <p>Google Identity Platform manages your customer account email and any name you enter during registration. The name is shown in your signed-in customer header.</p>
         <p>When you submit an order or sourcing request, your name, contact details, delivery address, requested items, and any screenshot are stored with that request and shared with the pharmacy you selected so it can respond. Chat messages are also saved in the selected pharmacy conversation. Do not include symptoms, diagnoses, or unrelated health records.</p>
-        <p>Search results and stock are supplied by participating pharmacies and can be out of date. Prescription medicines require pharmacist review. This service does not diagnose, recommend treatment, confirm an order, or arrange delivery or payment.</p>
+        <p>Search results and stock are supplied by participating pharmacies and can be out of date. {syntheticTestMode ? 'Prescription review actions in this staging environment are simulations only and do not authorize dispensing.' : 'Prescription medicines require an appropriately verified pharmacist review before any real dispensing.'} This service does not diagnose, recommend treatment, confirm an order, or arrange delivery or payment.</p>
       </details>
-      <label className="storefront-ai-consent"><input type="checkbox" checked={aiAssist} onChange={(event) => setAiAssist(event.target.checked)} disabled={busy} /><span><strong>Optional AI medicine matching</strong> — exact local matches stay on this server. If no exact listing is found, only product-name words that match or closely resemble public listings and up to 40 listing names may be sent to Vertex AI for a second check; unmatched text is not sent. The medicine name itself can reveal health information, so do not enter symptoms or personal details. AI only matches a listed name, brand, or generic name, including obvious spelling errors. It never uses synonyms to suggest another product or gives medical advice. Store-support questions use fixed replies and are not sent to AI; a possible medicine name in chat follows the same opt-in matching process. This requires a verified customer sign-in and may incur Google Cloud charges. {!account && <em>Your opt-in will only be used after you sign in with a verified customer account.</em>}</span></label>
+      <div className="storefront-ai-consent-group">
+        <label className="storefront-ai-consent">
+          <input type="checkbox" checked={aiAssist} onChange={(event) => setAiAssist(event.target.checked)} disabled={busy} />
+          <span><strong>Optional AI medicine matching</strong> — uses product names to find local listings only; it does not give medical advice. If no exact match is found, matching product-name text and public listing names may be sent to Vertex AI. Product names can reveal health information. {!account && <em>Your opt-in will only be used after you sign in with a verified customer account.</em>}</span>
+        </label>
+        <details className="storefront-ai-consent-details">
+          <summary>How AI matching uses your search</summary>
+          <p>Exact local matches stay on this server. If no exact listing is found, only product-name words that match or closely resemble public listings and up to 40 listing names may be sent to Vertex AI for a second check; unmatched text is not sent. Do not enter symptoms or personal details. AI only matches a listed name, brand, or generic name, including obvious spelling errors. It never uses synonyms to suggest another product or gives medical advice. Store-support questions use fixed replies and are not sent to AI; a possible medicine name in chat follows the same opt-in matching process. This requires a verified customer sign-in and may incur Google Cloud charges.</p>
+        </details>
+      </div>
+    </section>
+    <section className="storefront-catalog" id="store-results">
+      {catalogQuery && !hasAvailableMatches && <div className="storefront-empty storefront-search-empty">
+        <p className="storefront-eyebrow">{error ? 'LOCAL SEARCH UNAVAILABLE' : 'NO LOCAL STOCK REPORTED'}</p>
+        <h2>{error ? 'We could not check pharmacy listings' : catalog.length ? `“${catalogQuery}” is not reported available ${catalogNearby ? 'within 25 km of your location' : `in ${catalogRegion}`}` : catalogNearby ? 'No pharmacy with registered coordinates was found within 25 km' : `No participating pharmacy is registered in ${catalogRegion}`}</h2>
+        <p>{error ? 'Search the wider web for now. Store messaging will be available again when local pharmacy search is working.' : catalog.length ? 'No pharmacy in this list reports the medicine as available. Would you like to ask one of these pharmacies to source it? The store must confirm availability, price, prescription review, and delivery.' : 'Try a different location to find participating pharmacies.'}</p>
+        <div className="storefront-search-empty-actions">
+          {!error && catalog.length > 0 && <a className="storefront-button secondary" href={webSearchUrl} target="_blank" rel="noopener noreferrer">Search the web</a>}
+          {!error && catalog.length > 0 && (account
+            ? <button type="button" className="storefront-button" onClick={() => openSourcingRequest(catalog[0].id, query.trim())}>Request from a listed pharmacy</button>
+            : <a className="storefront-button" href="#customer-account">Sign in to request from a listed pharmacy</a>)}
+        </div>
+      </div>}
+      {!catalogQuery && catalog.length > 0 && <div className="storefront-empty storefront-search-empty storefront-directory-summary">
+        <p className="storefront-eyebrow">PARTICIPATING PHARMACIES</p>
+        <h2>{catalog.length} {catalog.length === 1 ? 'pharmacy' : 'pharmacies'} {catalogNearby ? 'within 25 km' : `in ${catalogRegion}`}</h2>
+        <p>Search for a medicine above to check reported availability at each pharmacy.</p>
+      </div>}
+      {catalog.map((store) => <article className="storefront-store" key={store.id}>
+        <div className="storefront-store-heading"><div><p className="storefront-eyebrow">PHARMACY · {store.region}{store.distance_km != null && <> · {store.distance_km} km away</>}</p><h2>{store.name}</h2></div><div className="storefront-store-actions">{account && store.medicines.some((medicine) => medicine.available) && <button type="button" className={`storefront-button ${cartStore === store.id ? '' : 'secondary'}`} onClick={() => chooseStore(store.id)}>{cartStore === store.id ? 'Selected pharmacy' : 'Choose this pharmacy'}</button>}<button type="button" className="storefront-button secondary" onClick={() => { setChatStore(store.id); setChatOpen(true) }}>Chat with pharmacy</button></div></div>
+        {(store.address || store.phone || store.email) && (
+          <p className="storefront-store-profile">
+            {store.address}
+            {store.phone && <span> · <a href={'tel:' + encodeURIComponent(store.phone)}>{store.phone}</a></span>}
+            {store.email && <span> · <a href={'mailto:' + encodeURIComponent(store.email)}>{store.email}</a></span>}
+          </p>
+        )}
+        {store.medicines.length ? <div className="storefront-medicines">{store.medicines.map((medicine) => <div className="storefront-medicine" key={medicine.id}>
+          <MedicineProductImage medicineId={medicine.id} name={medicine.name} imageUrl={medicine.image_url} imageAvailable={medicine.image_available} showCaption />
+          <div className="storefront-medicine-info"><strong>{medicine.name}</strong><span>{medicine.brand || medicine.company || medicine.category}</span>{medicine.ai_assisted && <small className="storefront-ai-match">Possible listing match · check the exact product name, strength, and form with the pharmacy before requesting.</small>}<small>{medicine.available ? 'Availability reported' : 'Currently out of stock'}</small>{medicine.image_available && <small>Confirm the exact product and strength with the pharmacy; this image is store-supplied.</small>}{medicine.prescription_required && <small className="prescription-note">{syntheticTestMode ? 'Prescription test · review simulation only' : 'Prescription required · pharmacist review'}</small>}<MedicineLabelInformation information={medicine.label_information} medicineName={medicine.name} /></div>
+          <div className="storefront-medicine-actions"><strong>₹{medicine.price}</strong>{medicine.available ? <button type="button" disabled={!account || busy || cartStore !== store.id} onClick={() => addToCart(store.id, medicine.id)}>{cart[medicine.id] ? `Add another (${cart[medicine.id]})` : 'Add to request'}</button> : <button type="button" className="storefront-button secondary" disabled={!account || busy} onClick={() => openSourcingRequest(store.id, medicine.name)}>Ask this pharmacy to source</button>}</div>
+        </div>)}</div> : catalogQuery && !error && <p className="storefront-no-match">No matching listing here. You can ask this pharmacy to source the medicine.</p>}
+        {catalogQuery && !error && account && !store.medicines.some((medicine) => medicine.available) && <div className="storefront-store-order-actions"><a className="storefront-button secondary" href={webSearchUrl} target="_blank" rel="noopener noreferrer">Search the web</a><button type="button" className="storefront-button" onClick={() => openSourcingRequest(store.id)}>Request from {store.name}</button></div>}
+      </article>)}
+      {!catalogQuery && !catalog.length && !busy && !error && <div className="storefront-empty"><h2>{catalogNearby ? 'No pharmacies found within 25 km' : `No pharmacies found in ${catalogRegion}`}</h2><p>Try a different location or select a nearby area.</p></div>}
     </section>
     <section className="storefront-home-grid" aria-label="Customer shortcuts">
       <article className="storefront-home-card storefront-reorder-card">
@@ -1743,15 +1824,17 @@ export function CustomerStorefront() {
       </button>
       <button type="button" className="storefront-home-card storefront-feature-card storefront-pharmacist-card" onClick={() => { setChatStore(catalog[0]?.id || ''); setChatOpen(true) }}>
         <span className="storefront-feature-icon" aria-hidden="true">?</span>
-        <strong>Ask a pharmacist</strong>
+        <strong>Message a pharmacy</strong>
         <span className="storefront-feature-status status-in-range">Available through store chat</span>
       </button>
     </section>
     {prescriptionScanEnabled && <section className="storefront-prescription-scan" id="prescription-scan" aria-labelledby="prescription-scan-title">
-      <div><p className="storefront-eyebrow">PRESCRIPTION PHOTO · PHARMACIST REVIEW</p><h2 id="prescription-scan-title">Upload a prescription photo</h2><p>The encrypted photo is shared only with your selected pharmacy for human review. Add requested medicines separately from that pharmacy’s catalog; the pharmacist checks the items against the photo.</p></div>
+      <div><p className="storefront-eyebrow">{offlineDemo ? 'MOCK PRESCRIPTION FLOW · NOT UPLOADED' : 'SYNTHETIC PRESCRIPTION TEST · NOT CLINICAL REVIEW'}</p><h2 id="prescription-scan-title">{offlineDemo ? 'Test the prescription review flow' : 'Create a synthetic prescription test record'}</h2><p>{offlineDemo ? 'Selecting a test image creates a synthetic review record on this device only. The image is not saved, sent to a pharmacy, or reviewed.' : 'Synthetic records only. The selected test image is encrypted and shared with the selected test pharmacy to exercise the workflow; no AI extraction or clinical review occurs. Never upload real prescription images or personal health data.'}</p></div>
       {account ? <label className="storefront-ai-chat-consent">
         <input type="checkbox" checked={prescriptionConsentActive} onChange={(event) => void savePrescriptionConsent(event.target.checked)} disabled={prescriptionConsentBusy || prescriptionScanBusy} />
-        <span><strong>Required consent before upload</strong> — I agree to store this prescription photo encrypted and share it with the selected pharmacy for human review. No AI model receives or transcribes this image. The original is removed after review or within 30 days while pending. Do not upload another person’s prescription without their permission.</span>
+        <span><strong>Required consent before upload</strong> — {offlineDemo
+          ? 'Mock mode stores only a synthetic review record on this device; the selected image is not uploaded or shared.'
+          : 'I understand this is a synthetic test only. The test image is stored encrypted and shared with the selected test pharmacy, but it is not clinically reviewed and cannot authorize dispensing. No AI model receives or transcribes it. Do not use real or another person’s prescription.'}</span>
       </label> : <p className="storefront-chat-widget-note">Sign in with a verified customer account before giving consent or uploading a prescription.</p>}
       <form className="storefront-prescription-scan-form" onSubmit={(event) => void submitPrescriptionScan(event)}>
         <label>Choose pharmacy
@@ -1759,18 +1842,20 @@ export function CustomerStorefront() {
             {catalog.map((store) => <option key={store.id} value={store.id}>{store.name}</option>)}
           </select>
         </label>
-        <label>Prescription photo
+        <label>{offlineDemo ? 'Select a test image (not uploaded)' : 'Synthetic test image'}
           <input type="file" accept="image/png,image/jpeg,image/webp" capture="environment" onChange={choosePrescriptionPhoto} disabled={!account || !prescriptionConsentActive || prescriptionScanBusy} />
         </label>
         {prescriptionImage && <div className="storefront-prescription-preview"><img src={prescriptionImage} alt={`Selected prescription photo: ${prescriptionImageName}`} /><span>{prescriptionImageName}</span></div>}
-        <button className="storefront-button" disabled={!account || !prescriptionConsentActive || !prescriptionImage || prescriptionScanBusy}>{prescriptionScanBusy ? 'Uploading…' : 'Upload for pharmacist review'}</button>
+        <button className="storefront-button" disabled={!account || !prescriptionConsentActive || !prescriptionImage || prescriptionScanBusy}>{prescriptionScanBusy ? offlineDemo ? 'Saving mock record…' : 'Saving test image…' : offlineDemo ? 'Create mock review record' : 'Create synthetic test record'}</button>
       </form>
       {prescriptionResult && <div className="storefront-prescription-results">
-        <h3>Photo uploaded for pharmacist review</h3>
-        <p><strong>Why am I seeing this?</strong> This encrypted photo is attached to your request so the pharmacy’s responsible pharmacist can review it. No medicine details were extracted by AI.</p>
-        <p>Now select products from this pharmacy’s catalog and add them to your request. The order will remain unconfirmed until a pharmacist reviews it.</p>
+        <h3>{offlineDemo ? 'Mock review record created' : 'Synthetic test record created'}</h3>
+        <p><strong>Why am I seeing this?</strong> {offlineDemo
+          ? 'This fixture record lets you test the review screen. The selected image was not saved, sent to a pharmacy, or processed.'
+          : 'This encrypted test image exercises storage and display only. It is not sent to an AI service or clinically reviewed, and no pharmacist credentials are verified.'}</p>
+        <p>{offlineDemo ? 'This synthetic review record does not change an order or involve a pharmacist.' : 'This simulation does not verify a pharmacist, authorize dispensing, or change real-world eligibility. Do not use it to fulfill an order.'}</p>
         <button type="button" className="storefront-button secondary" onClick={() => { document.getElementById('store-results')?.scrollIntoView({ behavior: 'smooth' }); searchInputRef.current?.focus() }}>Browse this pharmacy’s catalog</button>
-        <button type="button" className="storefront-button secondary" onClick={() => void deletePrescriptionScan()} disabled={prescriptionScanBusy}>Delete unsubmitted photo</button>
+        <button type="button" className="storefront-button secondary" onClick={() => void deletePrescriptionScan()} disabled={prescriptionScanBusy}>{offlineDemo ? 'Delete mock review record' : 'Delete unsubmitted photo'}</button>
       </div>}
       <div className="storefront-ai-chat-safety"><MedicalDisclaimer /><TalkToPharmacist onClick={() => { setChatStore(prescriptionStore || catalog[0]?.id || ''); setChatOpen(true) }} disabled={!catalog.length} /></div>
     </section>}
@@ -1854,7 +1939,9 @@ export function CustomerStorefront() {
       <div><p className="storefront-eyebrow">MEDICAL REPORTS · CHECK THEN CONFIRM</p><h2 id="medical-reports-title">My reports</h2><p>Capture a printed report, review transcription, and confirm it before anything is saved or explained.</p></div>
       {account ? <label className="storefront-ai-chat-consent">
         <input type="checkbox" checked={reportConsentActive} onChange={(event) => void saveReportConsent(event.target.checked)} disabled={reportConsentBusy || reportBusy} />
-        <span><strong>Required consent before report capture</strong> — use this only for reports you are authorized to upload. Originals are encrypted; unconfirmed captures are not saved.</span>
+        <span><strong>Required consent before report capture</strong> — {offlineDemo
+          ? 'Mock mode returns fixture text only. The selected file is not uploaded, saved, or interpreted.'
+          : 'Use this only for reports you are authorized to upload. Originals are encrypted; unconfirmed captures are not saved.'}</span>
       </label> : <p className="storefront-chat-widget-note">Sign in before uploading a medical report.</p>}
       {reportConsentActive && <><form className="storefront-report-form" onSubmit={captureReport}>
         <label>Report image or PDF<input type="file" accept="image/png,image/jpeg,image/webp,application/pdf" onChange={chooseReportFile} disabled={reportBusy} /></label>
@@ -1863,7 +1950,9 @@ export function CustomerStorefront() {
       </form>
       {reportCapture && <form className="storefront-report-confirm" onSubmit={confirmReport}>
         <h3>Review before confirming</h3>
-        <p><strong>Why am I seeing this?</strong> The AI transcribed printed text only. Compare each value with the original report before confirmation.</p>
+        <p><strong>Why am I seeing this?</strong> {offlineDemo
+          ? 'These are synthetic fixture fields for UI testing only. No file was processed and the values have no clinical meaning.'
+          : 'The AI transcribed printed text only. Compare each value with the original report before confirmation.'}</p>
         <label>Patient name<input name="patient_name" defaultValue={reportCapture.patient_name || ''} /></label>
         <label>Report date<input name="report_date" defaultValue={reportCapture.report_date || ''} /></label>
         <label>Lab name<input name="lab_name" defaultValue={reportCapture.lab_name || ''} /></label>
@@ -1940,7 +2029,7 @@ export function CustomerStorefront() {
           {!item.emergency && <p>{item.reply}</p>}
           {item.why && <small><strong>Why am I seeing this?</strong> {item.why}</small>}
           {item.products?.map((product) => <div className="storefront-ai-product" key={product.id}>
-            <div><strong>{product.name}</strong><span className={`storefront-stock-tag ${product.available ? 'is-available' : 'is-low'}`}>{product.available ? 'In stock' : 'Out of stock'}</span>{product.prescription_required && <small>Prescription required · pharmacist review</small>}</div>
+            <div><strong>{product.name}</strong><span className={`storefront-stock-tag ${product.available ? 'is-available' : 'is-low'}`}>{product.available ? 'In stock' : 'Out of stock'}</span>{product.prescription_required && <small>{syntheticTestMode ? 'Prescription test · review simulation only' : 'Prescription required · pharmacist review'}</small>}</div>
             <strong>₹{product.price}</strong>
             <button type="button" className="storefront-button secondary" disabled={!account || !product.available || cartStore !== selectedAIChatStore} onClick={() => addToCart(selectedAIChatStore, product.id)}>{cartStore === selectedAIChatStore ? 'Add to request' : 'Choose pharmacy first'}</button>
           </div>)}
@@ -1966,38 +2055,12 @@ export function CustomerStorefront() {
     {message && <p className="storefront-alert" role="status">{message}</p>}
     {!isIdentityPlatformConfigured && !devAuthEnabled && <p className="storefront-alert error">Customer accounts are unavailable until Google Identity Platform is configured.</p>}
     {!account && <section className="storefront-account" id="customer-account">
-      <div><p className="storefront-eyebrow">CUSTOMER ACCOUNT</p><h2>{authMode === 'sign-up' ? 'Create an account to request an order' : 'Sign in to request an order'}</h2><p>Browse pharmacies and listed medicines without signing in. Sign in with your customer email to send an order or sourcing request. {devAuthEnabled && 'Local development sign-in is for synthetic test data only.'}</p></div>
+      <div><p className="storefront-eyebrow">CUSTOMER ACCOUNT</p><h2>{authMode === 'sign-up' ? 'Create an account to request an order' : 'Sign in to request an order'}</h2><p>Browse pharmacies and listed medicines without signing in. Sign in with your customer email to send an order or sourcing request. {devAuthEnabled && 'Mock sign-in uses a synthetic account only.'}</p></div>
       <form onSubmit={authenticate}>{authMode === 'sign-up' && <label>Full name<input name="display_name" type="text" required maxLength="100" autoComplete="name" /><small>Saved to your Google Identity Platform profile and shown in your customer header.</small></label>}<label>Email<input name="email" type="email" required autoComplete="email" /></label>{!resetMode && <label>Password<input name="password" type="password" required minLength="12" autoComplete={authMode === 'sign-up' ? 'new-password' : 'current-password'} /></label>}<button className="storefront-button" disabled={busy || !isIdentityPlatformConfigured}>{busy ? 'Please wait…' : resetMode ? 'Send reset link' : authMode === 'sign-up' ? 'Create customer account' : 'Sign in'}</button>{authMode === 'sign-in' && <button type="button" className="storefront-link" onClick={() => setResetMode(!resetMode)}>{resetMode ? 'Back to sign in' : 'Forgot password?'}</button>}<button type="button" className="storefront-link" onClick={() => { setResetMode(false); setAuthMode(authMode === 'sign-up' ? 'sign-in' : 'sign-up') }}>{authMode === 'sign-up' ? 'Already registered? Sign in' : 'New customer? Create an account'}</button></form>
-      {devAuthEnabled && <div className="storefront-dev-auth"><p className="storefront-alert" role="note">Local-only development sign-in. Use only with a local development API and test data; this is not a real customer account.</p><button type="button" className="storefront-button secondary" onClick={continueAsDevelopmentCustomer} disabled={busy}>Continue as local development customer</button></div>}
+      {authMode === 'sign-in' && !resetMode && <button type="button" className="storefront-link" onClick={() => setPhoneOtpOpen(true)} disabled={!isIdentityPlatformConfigured}>Sign in with phone OTP</button>}
+      {devAuthEnabled && <div className="storefront-dev-auth"><p className="storefront-alert" role="note">Synthetic demo sign-in only. No real account or external provider is used.</p><button type="button" className="storefront-button secondary" onClick={continueAsDevelopmentCustomer} disabled={busy}>Continue as mock customer</button></div>}
     </section>}
-    <section className="storefront-catalog" id="store-results">
-      {catalogQuery && !hasAvailableMatches && <div className="storefront-empty storefront-search-empty">
-        <p className="storefront-eyebrow">{error ? 'LOCAL SEARCH UNAVAILABLE' : 'NO LOCAL STOCK REPORTED'}</p>
-        <h2>{error ? 'We could not check pharmacy listings' : catalog.length ? `“${catalogQuery}” is not reported available ${catalogNearby ? 'within 25 km of your location' : `in ${catalogRegion}`}` : catalogNearby ? 'No pharmacy with registered coordinates was found within 25 km' : `No participating pharmacy is registered in ${catalogRegion}`}</h2>
-        <p>{error ? 'Search the wider web for now. Store messaging will be available again when local pharmacy search is working.' : catalog.length ? 'No pharmacy in this list reports the medicine as available. Would you like to ask one of these pharmacies to source it? The store must confirm availability, price, prescription review, and delivery.' : 'Try a different location to find participating pharmacies.'}</p>
-        <div className="storefront-search-empty-actions">
-          {!error && catalog.length > 0 && <a className="storefront-button secondary" href={webSearchUrl} target="_blank" rel="noopener noreferrer">Search the web</a>}
-          {!error && catalog.length > 0 && (account
-            ? <button type="button" className="storefront-button" onClick={() => openSourcingRequest(catalog[0].id, query.trim())}>Request from a listed pharmacy</button>
-            : <a className="storefront-button" href="#customer-account">Sign in to request from a listed pharmacy</a>)}
-        </div>
-      </div>}
-      {!catalogQuery && catalog.length > 0 && <div className="storefront-empty storefront-search-empty storefront-directory-summary">
-        <p className="storefront-eyebrow">PARTICIPATING PHARMACIES</p>
-        <h2>{catalog.length} {catalog.length === 1 ? 'pharmacy' : 'pharmacies'} {catalogNearby ? 'within 25 km' : `in ${catalogRegion}`}</h2>
-        <p>Search for a medicine above to check reported availability at each pharmacy.</p>
-      </div>}
-      {catalog.map((store) => <article className="storefront-store" key={store.id}>
-        <div className="storefront-store-heading"><div><p className="storefront-eyebrow">PHARMACY · {store.region}{store.distance_km != null && <> · {store.distance_km} km away</>}</p><h2>{store.name}</h2></div><div className="storefront-store-actions">{account && store.medicines.some((medicine) => medicine.available) && <button type="button" className={`storefront-button ${cartStore === store.id ? '' : 'secondary'}`} onClick={() => chooseStore(store.id)}>{cartStore === store.id ? 'Selected pharmacy' : 'Choose this pharmacy'}</button>}<button type="button" className="storefront-button secondary" onClick={() => { setChatStore(store.id); setChatOpen(true) }}>Chat with pharmacy</button></div></div>
-        {(store.address || store.phone || store.email) && <p className="storefront-store-profile">{store.address}{store.phone && <> · <a href={`tel:${encodeURIComponent(store.phone)}`}>{store.phone}</a></>}{store.email && <> · <a href={`mailto:${encodeURIComponent(store.email)}`}>{store.email}</a></>}</p>}
-        {store.medicines.length ? <div className="storefront-medicines">{store.medicines.map((medicine) => <div className="storefront-medicine" key={medicine.id}>
-          <div><strong>{medicine.name}</strong><span>{medicine.brand || medicine.company || medicine.category}</span>{medicine.ai_assisted && <small className="storefront-ai-match">Possible listing match · check the exact product name, strength, and form with the pharmacy before requesting.</small>}<small>{medicine.available ? 'Availability reported' : 'Currently out of stock'}</small>{medicine.prescription_required && <small className="prescription-note">Prescription required · pharmacist review</small>}<MedicineLabelInformation information={medicine.label_information} medicineName={medicine.name} /></div>
-          <div className="storefront-medicine-actions"><strong>₹{medicine.price}</strong>{medicine.available ? <button type="button" disabled={!account || busy || cartStore !== store.id} onClick={() => addToCart(store.id, medicine.id)}>{cart[medicine.id] ? `Add another (${cart[medicine.id]})` : 'Add to request'}</button> : <button type="button" className="storefront-button secondary" disabled={!account || busy} onClick={() => openSourcingRequest(store.id, medicine.name)}>Ask this pharmacy to source</button>}</div>
-        </div>)}</div> : catalogQuery && !error && <p className="storefront-no-match">No matching listing here. You can ask this pharmacy to source the medicine.</p>}
-        {catalogQuery && !error && account && !store.medicines.some((medicine) => medicine.available) && <div className="storefront-store-order-actions"><a className="storefront-button secondary" href={webSearchUrl} target="_blank" rel="noopener noreferrer">Search the web</a><button type="button" className="storefront-button" onClick={() => openSourcingRequest(store.id)}>Request from {store.name}</button></div>}
-      </article>)}
-      {!catalogQuery && !catalog.length && !busy && !error && <div className="storefront-empty"><h2>{catalogNearby ? 'No pharmacies found within 25 km' : `No pharmacies found in ${catalogRegion}`}</h2><p>Try a different location or select a nearby area.</p></div>}
-    </section>
+    {account && featureFlags?.medicine_cabinet && <MedicineCabinet />}
     {sourcingOpen && account && catalog.length > 0 && <section className="storefront-account storefront-sourcing-request">
       <div><p className="storefront-eyebrow">MEDICINE SOURCING REQUEST</p><h2>Ask a pharmacy to source it</h2><p>Attach a web-search screenshot. The pharmacy will check availability, prescription requirements, delivery, and price. This request is not an accepted order.</p></div>
       <form onSubmit={submitSourcingRequest}>
@@ -2036,7 +2099,7 @@ export function CustomerStorefront() {
       <section className="storefront-order-dialog" role="dialog" aria-modal="true" aria-labelledby="storefront-order-dialog-title">
         <div className="storefront-order-dialog-heading"><div><p className="storefront-eyebrow">CUSTOMER REQUEST · #{selectedOrder.id}</p><h2 id="storefront-order-dialog-title">Request status</h2></div><button type="button" className="storefront-order-dialog-close" onClick={() => setSelectedOrder(null)} aria-label="Close request details" autoFocus>×</button></div>
         <div className="storefront-order-status-summary"><span className={`storefront-status status-${selectedOrder.status}`}>{selectedOrder.status.replaceAll('_', ' ')}</span><p>{selectedOrder.status === 'reviewing'
-          ? 'The pharmacy is reviewing your request and checking availability. Prescription-required items need pharmacist review.'
+          ? syntheticTestMode ? 'This synthetic request is in a test review state. Any pharmacist-review action is simulated and does not authorize dispensing.' : 'The pharmacy is reviewing your request and checking availability. Prescription-required items need pharmacist review.'
           : selectedOrder.status === 'requested'
             ? 'Your request was sent to the pharmacy. It has not been confirmed yet.'
             : selectedOrder.status === 'confirmed'
@@ -2094,10 +2157,13 @@ export function CustomerStorefront() {
       }}><span aria-hidden="true">▤</span>Cart{Object.keys(cart).length > 0 && <small>{Object.values(cart).reduce((sum, quantity) => sum + quantity, 0)}</small>}</button>
       <a href={account ? '#customer-profile' : '#customer-account'}><span aria-hidden="true">◉</span>Profile</a>
     </nav>
+    {phoneVerificationOpen && account && <PhoneVerification user={account} onClose={() => setPhoneVerificationOpen(false)} />}
+    {phoneOtpOpen && !account && <PhoneOtpSignIn onClose={() => setPhoneOtpOpen(false)} onSuccess={() => setPhoneOtpOpen(false)} />}
   </main>
 }
 
 export function StorefrontProfile() {
+  const offlineDemo = isLocalDemoMode()
   const [settings, setSettings] = useState({
     enabled: false,
     store_name: '',
@@ -2242,6 +2308,7 @@ export function StorefrontProfile() {
         <p className="storefront-eyebrow">STORE PROFILE</p>
         <h2>Profile</h2>
         <p>Manage the public store details customers see when they browse nearby pharmacies.</p>
+        {offlineDemo && <p className="storefront-alert" role="note">MOCK DEMO ONLY. Profile changes are synthetic and saved only on this device.</p>}
         <p className="storefront-compliance-warning" role="note">Before publishing, independently confirm the pharmacy’s current drug-sale licence and pharmacist credentials with the relevant authority. This platform does not collect or verify licences or grant government approval. <a href="/compliance.html">Review launch requirements</a>.</p>
         <a className="storefront-button secondary" href="/shop" target="_blank" rel="noreferrer">Preview customer store</a>
       </div>
@@ -2264,13 +2331,16 @@ export function StorefrontProfile() {
       <label>Customer contact email<input name="contact_email" type="email" required maxLength="254" defaultValue={settings.contact_email} key={`contact-email-${settings.contact_email}`} /></label>
       <label className="storefront-consent"><input name="enabled" type="checkbox" defaultChecked={settings.enabled} key={`enabled-${settings.enabled}`} /><span>Enable this store in the public customer catalog</span></label>
       <label>Order notification email<input name="notification_email" type="email" maxLength="254" defaultValue={settings.notification_email || ''} key={`email-${settings.notification_email || ''}`} placeholder="orders@your-store.example" /></label>
-      <small>When enabled, customers can see your shop name, address, and contact details. Order alerts are sent to this notification email (or the contact email if blank) when SendGrid is configured.</small>
-      <button className="storefront-button" disabled={busy}>{busy ? 'Saving…' : 'Save shop profile'}</button>
+      <small>When enabled, customers can see your shop name, address, and contact details. New requests appear in the owner dashboard. Development defaults to local-only delivery; production can send a minimal email alert when SendGrid is configured. SMS and remote push are not configured.</small>
+      <button className="storefront-button" disabled={busy}>{offlineDemo ? busy ? 'Saving mock profile…' : 'Save mock profile' : busy ? 'Saving…' : 'Save shop profile'}</button>
     </form> : <p className="storefront-profile-loading" role="status">Loading store profile…</p>}
+    <ClinicVerificationApplication />
   </section>
 }
 
 export function StorefrontAdmin() {
+  const offlineDemo = isLocalDemoMode()
+  const [syntheticTestMode, setSyntheticTestMode] = useState(false)
   const [orders, setOrders] = useState([])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -2459,7 +2529,8 @@ export function StorefrontAdmin() {
     setError('')
     setPrescriptionFeatureState('checking')
     try {
-      const features = await loadFeatureFlags()
+      const { features, syntheticTestMode: isSyntheticTestMode } = await loadFeatureSettings()
+      setSyntheticTestMode(isSyntheticTestMode)
       if (!features.prescription_scan) {
         setPrescriptionQueue([])
         setPrescriptionFeatureState('disabled')
@@ -2482,7 +2553,8 @@ export function StorefrontAdmin() {
         method: 'PATCH',
         body: { decision },
       })
-      setMessage(`Prescription review marked ${decision === 'approve' ? 'approved' : decision === 'reject' ? 'rejected' : 'edited'}.`)
+      const simulatedStatus = decision === 'approve' ? 'approved' : decision === 'reject' ? 'rejected' : 'edited'
+      setMessage(`Synthetic review simulation saved as ${simulatedStatus}. No pharmacist credential was verified, and this action does not authorize dispensing.`)
       await loadPrescriptionQueue()
       await refresh()
     } catch (cause) {
@@ -2618,7 +2690,7 @@ export function StorefrontAdmin() {
           <span>Needs action</span><strong>{needsActionOrders.length}</strong><small>Requested or in review</small>
         </button>
         <button type="button" className={`storefront-order-metric ${orderFilter === 'pharmacist' ? 'is-active' : ''}`} aria-pressed={orderFilter === 'pharmacist'} onClick={() => setOrderFilter(orderFilter === 'pharmacist' ? 'all' : 'pharmacist')}>
-          <span>Pharmacist review</span><strong>{pharmacistReviewOrders.length}</strong><small>Still awaiting review</small>
+          <span>{syntheticTestMode ? 'Review simulation' : 'Pharmacist review'}</span><strong>{pharmacistReviewOrders.length}</strong><small>Still awaiting review</small>
         </button>
         <button type="button" className={`storefront-order-metric ${orderFilter === 'aging' ? 'is-active' : ''}`} aria-pressed={orderFilter === 'aging'} onClick={() => setOrderFilter(orderFilter === 'aging' ? 'all' : 'aging')}>
           <span>Open 24+ hours</span><strong>{agingOrders.length}</strong><small>Based on request time</small>
@@ -2626,7 +2698,9 @@ export function StorefrontAdmin() {
       </div>
       <p className="storefront-order-desk-summary">
         {needsActionOrders.length
-          ? `${needsActionOrders.length} request${needsActionOrders.length === 1 ? ' needs' : 's need'} store follow-up. ${pharmacistReviewOrders.length} ${pharmacistReviewOrders.length === 1 ? 'requires' : 'require'} responsible pharmacist review before confirmation.`
+          ? syntheticTestMode
+            ? `${needsActionOrders.length} synthetic request${needsActionOrders.length === 1 ? ' needs' : 's need'} test follow-up. Review and completion actions are simulations only.`
+            : `${needsActionOrders.length} request${needsActionOrders.length === 1 ? ' needs' : 's need'} store follow-up. ${pharmacistReviewOrders.length} ${pharmacistReviewOrders.length === 1 ? 'requires' : 'require'} responsible pharmacist review before confirmation.`
           : 'No requests are currently waiting for store action.'}
         {agingOrders.length > 0 && ` ${agingOrders.length} open request${agingOrders.length === 1 ? ' is' : 's are'} more than 24 hours old.`}
       </p>
@@ -2657,25 +2731,25 @@ export function StorefrontAdmin() {
     </section>
     <section className="storefront-prescription-queue" aria-labelledby="prescription-queue-title">
       <div className="storefront-admin-heading">
-        <div><p className="storefront-eyebrow">PRESCRIPTION PHARMACIST REVIEW · AA</p><h3 id="prescription-queue-title">Prescription review queue</h3><p>Compare the encrypted photo with extracted medicines, confidence, catalog stock and safety flags. Never approve by AI alone.</p></div>
+        <div><p className="storefront-eyebrow">SYNTHETIC PRESCRIPTION TEST · NOT CLINICAL REVIEW</p><h3 id="prescription-queue-title">Prescription review simulation</h3><p>{offlineDemo ? 'Synthetic review records only. No prescription image is uploaded, extracted, or clinically reviewed.' : 'Development and allowlisted staging only. Use synthetic records; uploaded test images are not clinically reviewed. Decisions below simulate workflow states and cannot authorize dispensing.'}</p></div>
         <button type="button" className="storefront-button secondary" onClick={() => void loadPrescriptionQueue()} disabled={busy}>Refresh queue</button>
       </div>
       {prescriptionFeatureState === 'checking' && <p role="status">Checking prescription review availability…</p>}
       {prescriptionFeatureState === 'disabled' && <div className="storefront-prescription-feature-status" role="status">
         <strong>Prescription review is turned off for this deployment.</strong>
-        <p>Enable <code>FEATURE_PRESCRIPTION_SCAN=true</code> in the backend environment and restart the API to accept prescription uploads and show their review queue here. This flag is intentionally off by default.</p>
+        <p>This test-only workflow is disabled by default and must remain disabled in production. Enabling it in development or allowlisted synthetic staging does not provide pharmacist verification or authorize dispensing.</p>
       </div>}
       {prescriptionFeatureState === 'enabled' && !prescriptionQueue.length && <p>No prescriptions are waiting for review.</p>}
       {prescriptionQueue.map((item) => <article className="storefront-prescription-review-card" key={item.scan_id}>
         <div className="storefront-prescription-review-grid">
           <div className="storefront-prescription-review-photo">
-            <strong>Prescription photo · Request #{item.order_id}</strong>
+            <strong>{offlineDemo ? 'Mock prescription record · No photo saved' : `Synthetic test image · Request #${item.order_id}`}</strong>
             {item.order_id && <button type="button" className="storefront-button secondary" onClick={() => void togglePrescriptionPhoto({ id: item.order_id })}>{prescriptionPhotos[item.order_id] ? 'Hide photo' : 'View photo beside extraction'}</button>}
             {item.order_id && prescriptionPhotos[item.order_id] && <img src={prescriptionPhotos[item.order_id].image_data} alt={`Prescription photo for request ${item.order_id}`} />}
           </div>
           <div className="storefront-prescription-extracted">
             <strong>Extracted medicines</strong>
-            {item.extracted_medicines.length ? <table><thead><tr><th>Medicine</th><th>Strength</th><th>Qty</th><th>Confidence</th></tr></thead><tbody>{item.extracted_medicines.map((line, index) => <tr key={`${line.medicine || 'unknown'}-${index}`}><td>{line.medicine || 'Unclear'}</td><td>{line.strength || 'Unclear'}</td><td>{line.quantity ?? 'Unclear'}</td><td>{typeof line.confidence === 'number' ? `${Math.round(line.confidence * 100)}%` : 'No data'}</td></tr>)}</tbody></table> : <p>No AI extraction. Review the original photo.</p>}
+            {item.extracted_medicines.length ? <table><thead><tr><th>Medicine</th><th>Strength</th><th>Qty</th><th>Confidence</th></tr></thead><tbody>{item.extracted_medicines.map((line, index) => <tr key={`${line.medicine || 'unknown'}-${index}`}><td>{line.medicine || 'Unclear'}</td><td>{line.strength || 'Unclear'}</td><td>{line.quantity ?? 'Unclear'}</td><td>{typeof line.confidence === 'number' ? `${Math.round(line.confidence * 100)}%` : 'No data'}</td></tr>)}</tbody></table> : <p>{offlineDemo ? 'No extraction fixture; no prescription image was uploaded or reviewed.' : 'No AI extraction. Review the original photo.'}</p>}
             <div className="storefront-prescription-flags">
               {item.stock_flags.map((flag, index) => <span key={`${flag.medicine}-${index}`} className={`storefront-feature-status ${flag.status === 'In stock' ? 'status-in-range' : ''}`}>{flag.status}: {flag.medicine}</span>)}
               {item.allergy_flags.map((flag, index) => <span key={`${flag.allergy}-${index}`} className="storefront-feature-status">Allergy review: {flag.allergy}</span>)}
@@ -2684,9 +2758,9 @@ export function StorefrontAdmin() {
           </div>
         </div>
         <div className="storefront-admin-actions">
-          <button type="button" className="storefront-button" disabled={busy} onClick={() => void decidePrescriptionReview(item.scan_id, 'approve')}>Approve</button>
-          <button type="button" className="storefront-button secondary" disabled={busy} onClick={() => void decidePrescriptionReview(item.scan_id, 'edit')}>Edit extraction</button>
-          <button type="button" className="storefront-button danger" disabled={busy} onClick={() => void decidePrescriptionReview(item.scan_id, 'reject')}>Reject</button>
+          <button type="button" className="storefront-button" disabled={busy} onClick={() => void decidePrescriptionReview(item.scan_id, 'approve')}>Simulate approve</button>
+          <button type="button" className="storefront-button secondary" disabled={busy} onClick={() => void decidePrescriptionReview(item.scan_id, 'edit')}>Simulate edit</button>
+          <button type="button" className="storefront-button danger" disabled={busy} onClick={() => void decidePrescriptionReview(item.scan_id, 'reject')}>Simulate reject</button>
         </div>
       </article>)}
     </section>
@@ -2734,16 +2808,16 @@ export function StorefrontAdmin() {
         <div className="storefront-admin-actions">
           {order.status === 'requested' && <button className="storefront-button secondary" disabled={busy} onClick={() => void updateOrder(order, 'reviewing')}>Start review</button>}
           {['requested', 'reviewing', 'confirmed'].includes(order.status) && <button className="storefront-button danger" disabled={busy} onClick={() => void updateOrder(order, 'declined')}>Decline</button>}
-          {order.status === 'confirmed' && <button className="storefront-button secondary" disabled={busy} onClick={() => void updateOrder(order, 'completed')}>Mark completed</button>}
+          {order.status === 'confirmed' && <button className="storefront-button secondary" disabled={busy} onClick={() => void updateOrder(order, 'completed')}>{syntheticTestMode ? 'Simulate completion' : 'Mark completed'}</button>}
         </div>
         {order.status === 'reviewing' && <form className="storefront-admin-bill-form" onSubmit={(event) => { event.preventDefault(); void updateOrder(order, 'confirmed', new FormData(event.currentTarget)) }}>
-          <h4>Accept request and issue electronic bill</h4>
+          <h4>{syntheticTestMode ? 'Simulate request acceptance and test bill' : 'Accept request and issue electronic bill'}</h4>
           {(order.sourcing_medicine_name ? [{ name: order.sourcing_medicine_name, quantity: order.sourcing_quantity }] : order.items).map((item, index) => <label key={`${item.name}-${index}`}>{item.quantity} × {item.name} · final unit price<input name={`unit_price_${index}`} type="number" min="0.01" step="0.01" required defaultValue={order.sourcing_medicine_name ? '' : item.unit_price} /></label>)}
           <label>Delivery fee<input name="delivery_fee" type="number" min="0" step="0.01" defaultValue="0" required /></label>
           <label>Tax amount<input name="tax_amount" type="number" min="0" step="0.01" defaultValue="0" required /></label>
           <label>Payment details/instructions<textarea name="payment_details" required minLength="3" maxLength="1000" placeholder="Payment method and instructions for the customer" /></label>
-          {order.requires_pharmacist_review && <label className="storefront-consent"><input name="pharmacist_review_completed" type="checkbox" required /><span>I am the responsible pharmacist and have reviewed prescription requirements and eligibility for sale.</span></label>}
-          <button className="storefront-button" disabled={busy}>{busy ? 'Issuing…' : 'Accept request & issue bill'}</button>
+          {order.requires_pharmacist_review && <label className="storefront-consent"><input name="pharmacist_review_completed" type="checkbox" required /><span>{syntheticTestMode ? 'Simulate pharmacist review for this synthetic test only. This does not verify credentials or authorize dispensing.' : 'I am the responsible pharmacist and have reviewed prescription requirements and eligibility for sale.'}</span></label>}
+          <button className="storefront-button" disabled={busy}>{busy ? 'Issuing…' : syntheticTestMode ? 'Simulate acceptance & test bill' : 'Accept request & issue bill'}</button>
         </form>}
       </article>
     })}

@@ -7,9 +7,12 @@ import re
 import hashlib
 import html
 import json
+import logging
 import base64
 import math
 import secrets
+import shutil
+import subprocess
 import urllib.error
 import urllib.request
 from dataclasses import replace
@@ -22,15 +25,15 @@ from urllib.parse import quote, urlsplit
 from uuid import uuid4
 
 import firebase_admin.auth as firebase_admin_auth
-from fastapi import Depends, FastAPI, HTTPException, Request, Response, status
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from app.auth import AuthenticatedUser, get_current_user, get_identity_platform_app, get_optional_verified_user, get_verified_user, require_customer, require_owner
-from app.database import get_customer_db, get_db, get_tenant_db
+from app.auth import AuthenticatedUser, get_current_user, get_identity_platform_app, get_optional_verified_user, get_verified_user, require_customer, require_owner, require_platform_admin
+from app.database import get_customer_db, get_db, get_platform_admin_db, get_tenant_db
 from app.AI.Agentic.insights_agent import build_insights
 from app.claude_ai import (
     ClaudeGatewayError,
@@ -53,6 +56,11 @@ from app.models import (
     FamilyProfile,
     HealthReading,
     MedicineCabinetItem,
+    MedicineCabinetPhoto,
+    ClinicVerificationApplication,
+    ClinicVerificationAuditEvent,
+    MedicineRecall,
+    MedicineRecallAuditEvent,
     EmergencyCard,
     CaregiverInvite,
     StoreOwnerInsight,
@@ -93,6 +101,16 @@ from app.report_ai import (
     explain_report,
     extract_report,
 )
+from app.medicine_images import (
+    MAX_PRODUCT_IMAGE_BYTES,
+    PRODUCT_IMAGE_TYPES,
+    ProductImageStorageError,
+    ProductImageValidationError,
+    delete_product_image,
+    normalize_product_image,
+    public_product_image_url,
+    save_product_image,
+)
 from app.agent_platform import (
     AgentPlatformError,
     MCP_SERVERS,
@@ -104,7 +122,23 @@ from app.agent_platform import (
     sanitize_audit_payload,
 )
 from app.permissions import DEFAULT_STAFF_PERMISSIONS, STAFF_PERMISSION_KEYS
-from app.feature_flags import feature_flags, require_feature
+
+logger = logging.getLogger(__name__)
+from app.feature_flags import (
+    feature_flags,
+    require_feature,
+    require_synthetic_test_identity,
+    require_staging_synthetic_identity,
+    synthetic_test_environment,
+)
+from app.medicine_safety import (
+    SafetyPolicy,
+    cabinet_expiry_reminder,
+    cabinet_expiry_status,
+    evaluate_medicine_safety,
+    normalize_expiry_date,
+    safety_policy_from_environment,
+)
 from app.security import MutationRateLimitMiddleware
 from app.vertex_ai import (
     VertexAIError,
@@ -623,7 +657,133 @@ class CabinetItemInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     medicine_name: str = Field(min_length=1, max_length=160)
     strength: str | None = Field(default=None, max_length=80)
-    expiry_date: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    expiry_date: str = Field(min_length=7, max_length=10)
+    quantity: int | None = Field(default=None, ge=1, le=500)
+    pack_condition: Literal["sealed", "opened"] | None = None
+    storage_type: Literal["ambient", "refrigerated"] | None = None
+    batch_number: str | None = Field(default=None, max_length=80)
+    is_controlled: bool | None = None
+    is_injectable: bool | None = None
+    prescription_required: bool | None = None
+
+    @field_validator("medicine_name", "strength", "batch_number")
+    @classmethod
+    def strip_cabinet_text(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        value = value.strip()
+        return value or None
+
+    @field_validator("medicine_name")
+    @classmethod
+    def require_medicine_name(cls, value: str) -> str:
+        if not value:
+            raise ValueError("Enter a medicine name.")
+        return value
+
+    @field_validator("expiry_date")
+    @classmethod
+    def normalize_expiry_date(cls, value: str) -> str:
+        return normalize_expiry_date(value)
+
+
+class MedicineRecallInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    country_code: str = Field(default="IN", min_length=2, max_length=2)
+    medicine_name: str = Field(min_length=1, max_length=160)
+    manufacturer: str | None = Field(default=None, max_length=120)
+    batch_number: str | None = Field(default=None, max_length=80)
+    recall_reason: str = Field(min_length=1, max_length=500)
+    source_title: str = Field(min_length=1, max_length=180)
+    source_url: str = Field(min_length=12, max_length=2048)
+    effective_date: date | None = None
+
+    @field_validator("country_code", mode="before")
+    @classmethod
+    def normalize_country_code(cls, value: str) -> str:
+        if not isinstance(value, str):
+            raise ValueError("Enter a two-letter country code.")
+        normalized = value.strip().upper()
+        if not re.fullmatch(r"[A-Z]{2}", normalized):
+            raise ValueError("Enter a two-letter country code.")
+        return normalized
+
+    @field_validator("medicine_name", "manufacturer", "batch_number", "recall_reason", "source_title")
+    @classmethod
+    def trim_recall_text(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        value = value.strip()
+        return value or None
+
+    @field_validator("medicine_name", "recall_reason", "source_title")
+    @classmethod
+    def require_recall_text(cls, value: str) -> str:
+        if not value:
+            raise ValueError("This field cannot be blank.")
+        return value
+
+    @field_validator("source_url")
+    @classmethod
+    def require_https_recall_source(cls, value: str) -> str:
+        value = value.strip()
+        parsed = urlsplit(value)
+        try:
+            _ = parsed.port
+        except ValueError as error:
+            raise ValueError("Recall source URL is invalid.") from error
+        if (
+            parsed.scheme != "https"
+            or not parsed.hostname
+            or parsed.username is not None
+            or parsed.password is not None
+            or any(character.isspace() or ord(character) < 32 for character in value)
+        ):
+            raise ValueError("Recall source must be an HTTPS URL without embedded credentials.")
+        return value
+
+
+class MedicineRecallStatusInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    is_active: bool
+
+
+class ClinicVerificationApplicationInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    business_type: Literal["clinic", "pharmacy"]
+    legal_name: str = Field(min_length=1, max_length=160)
+    license_number: str = Field(min_length=1, max_length=80)
+    license_expires_on: date
+    document_media_type: Literal["application/pdf", "image/jpeg", "image/png"]
+    document_size_bytes: int = Field(ge=1, le=10 * 1024 * 1024)
+
+    @field_validator("legal_name", "license_number")
+    @classmethod
+    def normalize_verification_text(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("This field cannot be blank.")
+        return normalized
+
+
+class ClinicVerificationReviewInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    status: Literal["mock_approved", "mock_rejected"]
+    review_note: str | None = Field(default=None, max_length=500)
+
+    @field_validator("review_note")
+    @classmethod
+    def normalize_review_note(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalized = value.strip()
+        return normalized or None
+
+    @model_validator(mode="after")
+    def require_rejection_reason(self) -> "ClinicVerificationReviewInput":
+        if self.status == "mock_rejected" and not self.review_note:
+            raise ValueError("A reason is required when rejecting an application.")
+        return self
 
 
 class EmergencyCardInput(BaseModel):
@@ -706,6 +866,8 @@ class CustomerConsentInput(BaseModel):
         "care_access",
         "user_friendly_polish",
         "claude_catalog_match",
+        "medicine_cabinet",
+        "medicine_cabinet_photo",
     ]
     granted: bool
     notice_version: str = Field(min_length=1, max_length=40)
@@ -876,6 +1038,8 @@ def _jsonable_medicine(row: Medicine, *, include_sales: bool = True) -> dict[str
         "tone": row.tone,
         "public_listed": row.public_listed,
         "prescription_required": row.prescription_required,
+        "image_url": public_product_image_url(getattr(row, "image_object_name", None)),
+        "image_available": bool(getattr(row, "image_object_name", None)),
         "label_information": getattr(row, "label_information", None),
     }
     if include_sales:
@@ -1057,8 +1221,349 @@ def readiness(db: Session = Depends(get_db)) -> dict[str, str]:
 
 
 @app.get("/api/features")
-def get_feature_flags() -> dict[str, dict[str, bool]]:
-    return {"features": feature_flags()}
+def get_feature_flags() -> dict[str, Any]:
+    return {
+        "features": feature_flags(),
+        "synthetic_test_mode": synthetic_test_environment(),
+    }
+
+
+def _medicine_recall_response(recall: MedicineRecall) -> dict[str, Any]:
+    return {
+        "id": recall.id,
+        "country_code": recall.country_code,
+        "medicine_name": recall.medicine_name,
+        "manufacturer": recall.manufacturer,
+        "batch_number": recall.batch_number,
+        "recall_reason": recall.recall_reason,
+        "source_title": recall.source_title,
+        "source_url": recall.source_url,
+        "effective_date": recall.effective_date.isoformat() if recall.effective_date else None,
+        "is_active": recall.is_active,
+        "created_by": recall.created_by,
+        "created_at": recall.created_at.isoformat() if recall.created_at else None,
+        "updated_at": recall.updated_at.isoformat() if recall.updated_at else None,
+    }
+
+
+@app.get("/api/admin/recalls")
+def list_medicine_recalls(
+    user: Annotated[AuthenticatedUser, Depends(require_platform_admin)],
+    db: Session = Depends(get_platform_admin_db),
+    country_code: str = Query(default="IN", min_length=2, max_length=2, pattern="^[A-Za-z]{2}$"),
+    active_only: bool = False,
+    limit: int = Query(default=100, ge=1, le=200),
+) -> dict[str, Any]:
+    require_feature("medicine_recall_admin")
+    statement = select(MedicineRecall).where(
+        MedicineRecall.country_code == country_code.upper()
+    )
+    if active_only:
+        statement = statement.where(MedicineRecall.is_active.is_(True))
+    rows = db.scalars(
+        statement.order_by(MedicineRecall.created_at.desc(), MedicineRecall.id.desc()).limit(limit)
+    ).all()
+    return {"items": [_medicine_recall_response(row) for row in rows], "limit": limit}
+
+
+@app.post("/api/admin/recalls", status_code=status.HTTP_201_CREATED)
+def create_medicine_recall(
+    body: MedicineRecallInput,
+    user: Annotated[AuthenticatedUser, Depends(require_platform_admin)],
+    db: Session = Depends(get_platform_admin_db),
+) -> dict[str, Any]:
+    require_feature("medicine_recall_admin")
+    recall = MedicineRecall(
+        country_code=body.country_code,
+        medicine_name=body.medicine_name,
+        manufacturer=body.manufacturer,
+        batch_number=body.batch_number,
+        recall_reason=body.recall_reason,
+        source_title=body.source_title,
+        source_url=body.source_url,
+        effective_date=body.effective_date,
+        created_by=user.actor_uid or user.uid,
+    )
+    db.add(recall)
+    db.flush()
+    db.refresh(recall)
+    db.add(
+        MedicineRecallAuditEvent(
+            recall_id=recall.id,
+            actor_uid=user.actor_uid or user.uid,
+            action="created",
+            details={"is_active": True},
+        )
+    )
+    db.commit()
+    return _medicine_recall_response(recall)
+
+
+@app.put("/api/admin/recalls/{recall_id}/status")
+def set_medicine_recall_status(
+    recall_id: int,
+    body: MedicineRecallStatusInput,
+    user: Annotated[AuthenticatedUser, Depends(require_platform_admin)],
+    db: Session = Depends(get_platform_admin_db),
+) -> dict[str, Any]:
+    require_feature("medicine_recall_admin")
+    recall = db.get(MedicineRecall, recall_id)
+    if recall is None:
+        raise HTTPException(status_code=404, detail="Recall record not found.")
+    if recall.is_active != body.is_active:
+        previous_status = recall.is_active
+        recall.is_active = body.is_active
+        recall.updated_at = datetime.now(timezone.utc)
+        db.add(
+            MedicineRecallAuditEvent(
+                recall_id=recall.id,
+                actor_uid=user.actor_uid or user.uid,
+                action="activated" if body.is_active else "deactivated",
+                details={"was_active": previous_status, "is_active": body.is_active},
+            )
+        )
+        db.flush()
+        db.commit()
+    return _medicine_recall_response(recall)
+
+
+@app.get("/api/admin/recall-audit")
+def list_medicine_recall_audit(
+    user: Annotated[AuthenticatedUser, Depends(require_platform_admin)],
+    db: Session = Depends(get_platform_admin_db),
+    limit: int = Query(default=100, ge=1, le=200),
+) -> dict[str, Any]:
+    require_feature("medicine_recall_admin")
+    rows = db.execute(
+        select(MedicineRecallAuditEvent, MedicineRecall.medicine_name)
+        .join(MedicineRecall, MedicineRecall.id == MedicineRecallAuditEvent.recall_id)
+        .order_by(MedicineRecallAuditEvent.created_at.desc(), MedicineRecallAuditEvent.id.desc())
+        .limit(limit)
+    ).all()
+    return {
+        "items": [
+            {
+                "id": event.id,
+                "recall_id": event.recall_id,
+                "medicine_name": medicine_name,
+                "actor_uid": event.actor_uid,
+                "action": event.action,
+                "details": event.details,
+                "created_at": event.created_at.isoformat() if event.created_at else None,
+            }
+            for event, medicine_name in rows
+        ],
+        "limit": limit,
+    }
+
+
+def _require_synthetic_clinic_verification(user: AuthenticatedUser) -> None:
+    require_feature("clinic_verification_mock")
+    require_synthetic_test_identity(user)
+
+
+def _clinic_verification_response(
+    application: ClinicVerificationApplication,
+) -> dict[str, Any]:
+    return {
+        "store_id": application.store_id,
+        "business_type": application.business_type,
+        "legal_name": application.legal_name,
+        "license_number": application.license_number,
+        "license_expires_on": application.license_expires_on.isoformat(),
+        "document_media_type": application.document_media_type,
+        "document_size_bytes": application.document_size_bytes,
+        "mock_document_ref": application.mock_document_ref,
+        "status": application.status,
+        "review_note": application.review_note,
+        "reviewed_by": application.reviewed_by,
+        "submitted_at": application.submitted_at.isoformat() if application.submitted_at else None,
+        "reviewed_at": application.reviewed_at.isoformat() if application.reviewed_at else None,
+        "is_mock": True,
+    }
+
+
+def _clinic_verification_audit(
+    db: Session,
+    store_id: str,
+    actor_uid: str,
+    action: str,
+    details: dict[str, Any] | None = None,
+) -> None:
+    db.add(
+        ClinicVerificationAuditEvent(
+            store_id=store_id,
+            actor_uid=actor_uid,
+            action=action,
+            details=details or {},
+        )
+    )
+
+
+@app.get("/api/storefront/verification")
+def get_clinic_verification_application(
+    user: Annotated[AuthenticatedUser, Depends(require_owner)],
+    db: Session = Depends(get_tenant_db),
+) -> dict[str, Any]:
+    _require_synthetic_clinic_verification(user)
+    application = db.get(ClinicVerificationApplication, user.uid)
+    if application is not None:
+        _clinic_verification_audit(
+            db, user.uid, user.actor_uid or user.uid, "owner_viewed"
+        )
+        db.commit()
+        return {"application": _clinic_verification_response(application), "is_mock": True}
+    return {"application": None, "is_mock": True}
+
+
+@app.post("/api/storefront/verification", status_code=status.HTTP_201_CREATED)
+def submit_clinic_verification_application(
+    body: ClinicVerificationApplicationInput,
+    user: Annotated[AuthenticatedUser, Depends(require_owner)],
+    db: Session = Depends(get_tenant_db),
+) -> dict[str, Any]:
+    _require_synthetic_clinic_verification(user)
+    application = db.get(ClinicVerificationApplication, user.uid)
+    if application is not None and application.status != "mock_rejected":
+        raise HTTPException(
+            status_code=409,
+            detail="Only rejected mock applications can be resubmitted.",
+        )
+
+    if application is None:
+        application = ClinicVerificationApplication(
+            store_id=user.uid,
+            business_type=body.business_type,
+            legal_name=body.legal_name,
+            license_number=body.license_number,
+            license_expires_on=body.license_expires_on,
+            document_media_type=body.document_media_type,
+            document_size_bytes=body.document_size_bytes,
+            mock_document_ref=str(uuid4()),
+            status="submitted",
+            is_mock=True,
+        )
+        db.add(application)
+    else:
+        application.business_type = body.business_type
+        application.legal_name = body.legal_name
+        application.license_number = body.license_number
+        application.license_expires_on = body.license_expires_on
+        application.document_media_type = body.document_media_type
+        application.document_size_bytes = body.document_size_bytes
+        application.mock_document_ref = str(uuid4())
+        application.status = "submitted"
+        application.review_note = None
+        application.reviewed_by = None
+        application.reviewed_at = None
+        application.submitted_at = datetime.now(timezone.utc)
+
+    db.flush()
+    db.refresh(application)
+    _clinic_verification_audit(
+        db,
+        user.uid,
+        user.actor_uid or user.uid,
+        "submitted",
+        {"business_type": body.business_type},
+    )
+    db.commit()
+    return {"application": _clinic_verification_response(application), "is_mock": True}
+
+
+@app.get("/api/admin/clinic-verifications")
+def list_clinic_verification_applications(
+    user: Annotated[AuthenticatedUser, Depends(require_platform_admin)],
+    db: Session = Depends(get_platform_admin_db),
+    status_filter: Literal["submitted", "mock_approved", "mock_rejected", "all"] = Query(
+        default="submitted", alias="status"
+    ),
+    limit: int = Query(default=100, ge=1, le=200),
+) -> dict[str, Any]:
+    _require_synthetic_clinic_verification(user)
+    statement = select(ClinicVerificationApplication)
+    if status_filter != "all":
+        statement = statement.where(ClinicVerificationApplication.status == status_filter)
+    rows = db.scalars(
+        statement.order_by(
+            ClinicVerificationApplication.submitted_at.desc(),
+            ClinicVerificationApplication.store_id,
+        ).limit(limit)
+    ).all()
+    return {
+        "items": [_clinic_verification_response(row) for row in rows],
+        "limit": limit,
+        "is_mock": True,
+    }
+
+
+@app.get("/api/admin/clinic-verification-audit")
+def list_clinic_verification_audit(
+    user: Annotated[AuthenticatedUser, Depends(require_platform_admin)],
+    db: Session = Depends(get_platform_admin_db),
+    limit: int = Query(default=100, ge=1, le=200),
+) -> dict[str, Any]:
+    _require_synthetic_clinic_verification(user)
+    rows = db.scalars(
+        select(ClinicVerificationAuditEvent)
+        .order_by(
+            ClinicVerificationAuditEvent.created_at.desc(),
+            ClinicVerificationAuditEvent.id.desc(),
+        )
+        .limit(limit)
+    ).all()
+    return {
+        "items": [
+            {
+                "id": event.id,
+                "store_id": event.store_id,
+                "actor_uid": event.actor_uid,
+                "action": event.action,
+                "details": event.details,
+                "created_at": event.created_at.isoformat() if event.created_at else None,
+            }
+            for event in rows
+        ],
+        "limit": limit,
+        "is_mock": True,
+    }
+
+
+@app.put("/api/admin/clinic-verifications/{store_id}")
+def review_clinic_verification_application(
+    store_id: str,
+    body: ClinicVerificationReviewInput,
+    user: Annotated[AuthenticatedUser, Depends(require_platform_admin)],
+    db: Session = Depends(get_platform_admin_db),
+) -> dict[str, Any]:
+    _require_synthetic_clinic_verification(user)
+    application = db.get(ClinicVerificationApplication, store_id)
+    if application is None:
+        raise HTTPException(status_code=404, detail="Clinic verification application not found.")
+    if application.status != "submitted":
+        raise HTTPException(
+            status_code=409,
+            detail="Only submitted mock applications can be reviewed.",
+        )
+    if body.status == "mock_approved" and application.license_expires_on < date.today():
+        raise HTTPException(
+            status_code=422,
+            detail="An expired license cannot receive even a mock approval.",
+        )
+    application.status = body.status
+    application.review_note = body.review_note
+    application.reviewed_by = user.actor_uid or user.uid
+    application.reviewed_at = datetime.now(timezone.utc)
+    db.flush()
+    _clinic_verification_audit(
+        db,
+        application.store_id,
+        user.actor_uid or user.uid,
+        body.status,
+        {"review_note_present": bool(body.review_note)},
+    )
+    db.commit()
+    return {"application": _clinic_verification_response(application), "is_mock": True}
 
 
 def _audit_customer_event(
@@ -1081,6 +1586,19 @@ def _audit_customer_event(
             resource_id=resource_id,
         )
     )
+
+
+def _require_customer_consent(
+    db: Session,
+    user: AuthenticatedUser,
+    purpose: str,
+) -> None:
+    record = db.get(CustomerConsent, (user.uid, purpose))
+    if record is None or not record.consented or record.revoked_at is not None:
+        raise HTTPException(
+            status_code=403,
+            detail=f"Active {purpose.replace('_', ' ')} consent is required.",
+        )
 
 
 @app.get("/api/customer/consents")
@@ -1136,6 +1654,49 @@ def update_customer_consent(
         record.revoked_at = now
     record.notice_version = body.notice_version
     db.add(record)
+    if body.purpose == "medicine_cabinet" and not body.granted:
+        cabinet_photos = db.scalars(
+            select(MedicineCabinetPhoto).where(
+                MedicineCabinetPhoto.subject_uid == (user.actor_uid or user.uid)
+            )
+        ).all()
+        for photo in cabinet_photos:
+            _audit_customer_event(
+                db,
+                user,
+                "medicine_cabinet_photo.deleted_after_cabinet_consent_revocation",
+                "medicine_cabinet_photo",
+                str(photo.item_id),
+            )
+        cabinet_items = db.scalars(
+            select(MedicineCabinetItem).where(
+                MedicineCabinetItem.subject_uid == (user.actor_uid or user.uid)
+            )
+        ).all()
+        for item in cabinet_items:
+            _audit_customer_event(
+                db,
+                user,
+                "medicine_cabinet.deleted_after_consent_revocation",
+                "medicine_cabinet_item",
+                str(item.id),
+            )
+            db.delete(item)
+    if body.purpose == "medicine_cabinet_photo" and not body.granted:
+        photos = db.scalars(
+            select(MedicineCabinetPhoto).where(
+                MedicineCabinetPhoto.subject_uid == (user.actor_uid or user.uid)
+            )
+        ).all()
+        for photo in photos:
+            _audit_customer_event(
+                db,
+                user,
+                "medicine_cabinet_photo.deleted_after_consent_revocation",
+                "medicine_cabinet_photo",
+                str(photo.item_id),
+            )
+            db.delete(photo)
     if body.purpose == "prescription_scan" and not body.granted:
         scans = db.scalars(
             select(PrescriptionScan).where(
@@ -1214,6 +1775,7 @@ def activate_customer_account(
     user: Annotated[AuthenticatedUser, Depends(get_verified_user)],
     db: Session = Depends(get_db),
 ) -> dict[str, str]:
+    require_staging_synthetic_identity(user)
     if user.role != "owner":
         raise HTTPException(status_code=409, detail="This account already has a role assignment.")
     actor_uid = user.actor_uid or user.uid
@@ -1600,6 +2162,10 @@ def _search_public_catalog(
                 "price": str(medicine.price),
                 "available": medicine.stock > 0,
                 "prescription_required": medicine.prescription_required,
+                "image_url": public_product_image_url(
+                    getattr(medicine, "image_object_name", None)
+                ),
+                "image_available": bool(getattr(medicine, "image_object_name", None)),
                 "ai_assisted": medicine.id in ai_matched_ids,
                 "label_information": _public_label_information(
                     getattr(medicine, "label_information", None)
@@ -1803,6 +2369,20 @@ def _validate_order_transition(
     }
     if next_status not in allowed.get(order.status, set()):
         raise HTTPException(status_code=409, detail="This order status transition is not allowed.")
+    if next_status == "completed" and not synthetic_test_environment():
+        raise HTTPException(
+            status_code=409,
+            detail="Order completion and dispensing are not enabled in this release.",
+        )
+    if (
+        next_status == "confirmed"
+        and order.requires_pharmacist_review
+        and not synthetic_test_environment()
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="A verified pharmacist workflow is not configured; this request cannot be confirmed.",
+        )
     if (
         next_status == "confirmed"
         and order.requires_pharmacist_review
@@ -1928,6 +2508,8 @@ def _store_chat_bot_reply(
 
 
 def _send_order_notification(email: str | None) -> str:
+    if _order_notification_mode() == "local":
+        return "local_only"
     if not email:
         return "not_configured"
     api_key = os.environ.get("SENDGRID_API_KEY")
@@ -1973,6 +2555,7 @@ def create_public_order(
     user: Annotated[AuthenticatedUser, Depends(require_customer)],
     db: Session = Depends(get_customer_db),
 ) -> dict[str, Any]:
+    require_staging_synthetic_identity(user)
     store = db.get(Store, body.store_id)
     if store is None or not store.public_storefront_enabled:
         raise HTTPException(status_code=404, detail="This store is not accepting online requests.")
@@ -1999,6 +2582,11 @@ def create_public_order(
     medicine_map = {medicine.id: medicine for medicine in medicines}
     if len(medicine_map) != len(item_ids):
         raise HTTPException(status_code=422, detail="One or more requested medicines are no longer listed.")
+    if any(medicine.prescription_required for medicine in medicine_map.values()) and not synthetic_test_environment():
+        raise HTTPException(
+            status_code=409,
+            detail="Prescription-required products are unavailable until a verified pharmacist workflow is configured.",
+        )
     if body.family_profile_id is not None:
         require_feature("family_profiles")
         profile = db.scalar(
@@ -2022,6 +2610,8 @@ def create_public_order(
                 )
     prescription_scan: PrescriptionScan | None = None
     if body.prescription_scan_id is not None:
+        require_feature("prescription_scan")
+        require_synthetic_test_identity(user)
         consent = db.get(CustomerConsent, (user.uid, "prescription_scan"))
         prescription_scan = db.scalar(
             select(PrescriptionScan)
@@ -2224,6 +2814,9 @@ def update_store_order(
     if order is None:
         raise HTTPException(status_code=404, detail="Order request not found.")
     prescription_scan = getattr(order, "prescription_scan", None)
+    if prescription_scan is not None:
+        require_feature("prescription_scan")
+        require_synthetic_test_identity(user)
     if (
         prescription_scan is not None
         and prescription_scan.review_status in {"expired", "deleted"}
@@ -2301,6 +2894,7 @@ def scan_prescription(
     db: Session = Depends(get_customer_db),
 ) -> dict[str, Any]:
     require_feature("prescription_scan")
+    require_synthetic_test_identity(user)
     consent = db.get(CustomerConsent, (user.uid, "prescription_scan"))
     if consent is None or not consent.consented:
         raise HTTPException(
@@ -2336,7 +2930,10 @@ def scan_prescription(
     actual_key_version, scan.encrypted_image = encrypt_bytes(image, aad_image)
     if actual_key_version != key_version:
         raise HTTPException(status_code=503, detail="Prescription encryption key changed during upload.")
-    if os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_API_KEY_FILE"):
+    if not synthetic_test_environment() and (
+        os.environ.get("ANTHROPIC_API_KEY")
+        or os.environ.get("ANTHROPIC_API_KEY_FILE")
+    ):
         try:
             extracted = extract_prescription_image(image, media_type)
             scan.extracted_medicines = [
@@ -2378,8 +2975,12 @@ def scan_prescription(
         "scan_id": scan.id,
         "expires_at": scan.expires_at.isoformat(),
         "status": scan.review_status,
+        "mock_only": True,
         "disclaimer": "Guidance only, not medical advice.",
-        "message": "Uploaded securely. Add products from this pharmacy's catalog; a pharmacist will verify them against the image.",
+        "message": (
+            "Synthetic test upload only. No pharmacist credential was verified, "
+            "and this record cannot authorize dispensing."
+        ),
     }
 
 
@@ -2389,6 +2990,8 @@ def get_customer_prescription_scan(
     user: Annotated[AuthenticatedUser, Depends(require_customer)],
     db: Session = Depends(get_customer_db),
 ) -> dict[str, Any]:
+    require_feature("prescription_scan")
+    require_synthetic_test_identity(user)
     scan = db.scalar(
         select(PrescriptionScan).where(
             PrescriptionScan.id == scan_id,
@@ -2429,6 +3032,8 @@ def delete_customer_prescription_scan(
     user: Annotated[AuthenticatedUser, Depends(require_customer)],
     db: Session = Depends(get_customer_db),
 ) -> Response:
+    require_feature("prescription_scan")
+    require_synthetic_test_identity(user)
     scan = db.scalar(
         select(PrescriptionScan).where(
             PrescriptionScan.id == scan_id,
@@ -2461,6 +3066,7 @@ def list_prescription_reviews(
     db: Session = Depends(get_tenant_db),
 ) -> list[dict[str, Any]]:
     require_feature("prescription_scan")
+    require_synthetic_test_identity(user)
     scans = db.scalars(
         select(PrescriptionScan)
         .where(
@@ -2542,6 +3148,7 @@ def decide_prescription_review(
     db: Session = Depends(get_tenant_db),
 ) -> dict[str, Any]:
     require_feature("prescription_scan")
+    require_synthetic_test_identity(user)
     scan = db.scalar(
         select(PrescriptionScan)
         .where(
@@ -2605,6 +3212,8 @@ def get_store_order_prescription(
     user: Annotated[AuthenticatedUser, Depends(require_owner)],
     db: Session = Depends(get_tenant_db),
 ) -> dict[str, str]:
+    require_feature("prescription_scan")
+    require_synthetic_test_identity(user)
     scan = db.scalar(
         select(PrescriptionScan).where(
             PrescriptionScan.owner_id == user.uid,
@@ -2643,6 +3252,8 @@ def get_store_prescription_audit(
     user: Annotated[AuthenticatedUser, Depends(require_owner)],
     db: Session = Depends(get_tenant_db),
 ) -> list[dict[str, Any]]:
+    require_feature("prescription_scan")
+    require_synthetic_test_identity(user)
     scan = db.scalar(
         select(PrescriptionScan).where(
             PrescriptionScan.owner_id == user.uid,
@@ -2678,6 +3289,8 @@ def edit_store_prescription_order(
     user: Annotated[AuthenticatedUser, Depends(require_owner)],
     db: Session = Depends(get_tenant_db),
 ) -> dict[str, Any]:
+    require_feature("prescription_scan")
+    require_synthetic_test_identity(user)
     order = db.scalar(
         select(OnlineOrder)
         .where(OnlineOrder.owner_id == user.uid, OnlineOrder.id == order_id)
@@ -3244,11 +3857,8 @@ def _cabinet_status(expiry_date: str, today: date) -> str:
         expiry = date.fromisoformat(expiry_date)
     except ValueError:
         return "Review"
-    if expiry < today:
-        return "Expired"
-    if expiry <= today + timedelta(days=60):
-        return "Expires soon"
-    return "OK"
+    status_text = cabinet_expiry_status(expiry, today)
+    return "Expires soon" if status_text == "Expiring soon" else status_text
 
 
 @app.post("/api/agent/runs")
@@ -3825,13 +4435,30 @@ def list_medicine_cabinet(
     db: Session = Depends(get_customer_db),
 ) -> list[dict[str, Any]]:
     require_feature("medicine_cabinet")
+    _require_customer_consent(db, user, "medicine_cabinet")
     rows = db.scalars(
         select(MedicineCabinetItem)
         .where(MedicineCabinetItem.subject_uid == (user.actor_uid or user.uid))
         .order_by(MedicineCabinetItem.expiry_date)
     ).all()
+    photo_item_ids = set(db.scalars(
+        select(MedicineCabinetPhoto.item_id).where(
+            MedicineCabinetPhoto.subject_uid == (user.actor_uid or user.uid)
+        )
+    ).all())
     today = date.today()
-    return [{"id": row.id, "medicine_name": row.medicine_name, "strength": row.strength, "expiry_date": row.expiry_date, "status": _cabinet_status(row.expiry_date, today)} for row in rows]
+    policy = safety_policy_from_environment()
+    _audit_customer_event(db, user, "medicine_cabinet.viewed", "medicine_cabinet")
+    db.commit()
+    return [
+        _cabinet_item_response(
+            row,
+            today,
+            policy,
+            photo_available=row.id in photo_item_ids,
+        )
+        for row in rows
+    ]
 
 
 @app.post("/api/medicine-cabinet", status_code=status.HTTP_201_CREATED)
@@ -3841,10 +4468,378 @@ def create_cabinet_item(
     db: Session = Depends(get_customer_db),
 ) -> dict[str, Any]:
     require_feature("medicine_cabinet")
-    row = MedicineCabinetItem(subject_uid=user.actor_uid or user.uid, medicine_name=body.medicine_name, strength=body.strength, expiry_date=body.expiry_date)
+    _require_customer_consent(db, user, "medicine_cabinet")
+    row = MedicineCabinetItem(
+        subject_uid=user.actor_uid or user.uid,
+        medicine_name=body.medicine_name,
+        strength=body.strength,
+        expiry_date=body.expiry_date,
+        quantity=body.quantity,
+        pack_condition=body.pack_condition,
+        storage_type=body.storage_type,
+        batch_number=body.batch_number,
+        is_controlled=body.is_controlled,
+        is_injectable=body.is_injectable,
+        prescription_required=body.prescription_required,
+    )
     db.add(row)
+    db.flush()
+    _audit_customer_event(
+        db,
+        user,
+        "medicine_cabinet_item.created",
+        "medicine_cabinet_item",
+        str(row.id),
+    )
     db.commit()
-    return {"id": row.id, "medicine_name": row.medicine_name, "strength": row.strength, "expiry_date": row.expiry_date, "status": _cabinet_status(row.expiry_date, date.today())}
+    return _cabinet_item_response(row, date.today(), safety_policy_from_environment())
+
+
+def _cabinet_item_response(
+    row: MedicineCabinetItem,
+    today: date,
+    policy: SafetyPolicy,
+    *,
+    photo_available: bool = False,
+) -> dict[str, Any]:
+    expiry_date = date.fromisoformat(row.expiry_date)
+    safety_check = evaluate_medicine_safety(
+        expiry_date=expiry_date,
+        pack_condition=row.pack_condition,
+        storage_type=row.storage_type,
+        is_controlled=row.is_controlled,
+        is_injectable=row.is_injectable,
+        prescription_required=row.prescription_required,
+        recalled=None,
+        verified_clinic=False,
+        today=today,
+        policy=policy,
+    )
+    return {
+        "id": row.id,
+        "medicine_name": row.medicine_name,
+        "strength": row.strength,
+        "expiry_date": row.expiry_date,
+        "expiry_month": expiry_date.strftime("%m/%Y"),
+        "quantity": row.quantity,
+        "pack_condition": row.pack_condition,
+        "storage_type": row.storage_type,
+        "batch_number": row.batch_number,
+        "is_controlled": row.is_controlled,
+        "is_injectable": row.is_injectable,
+        "prescription_required": row.prescription_required,
+        "photo_available": photo_available,
+        "status": cabinet_expiry_status(expiry_date, today),
+        "expiry_reminder": cabinet_expiry_reminder(expiry_date, today),
+        "safety_check": safety_check,
+    }
+
+
+def _validate_cabinet_image(image: bytes, media_type: str) -> None:
+    if not image or len(image) > 5 * 1024 * 1024:
+        raise HTTPException(
+            status_code=413,
+            detail="Medicine pack photos must be non-empty and no larger than 5 MB.",
+        )
+    signatures = {
+        "image/jpeg": image.startswith(b"\xff\xd8\xff"),
+        "image/png": image.startswith(b"\x89PNG\r\n\x1a\n"),
+        "image/webp": (
+            len(image) >= 12
+            and image.startswith(b"RIFF")
+            and image[8:12] == b"WEBP"
+        ),
+    }
+    if media_type not in signatures or not signatures[media_type]:
+        raise HTTPException(
+            status_code=415,
+            detail="Choose a valid JPEG, PNG, or WebP medicine pack photo.",
+        )
+
+
+def _order_notification_mode() -> str:
+    default_mode = (
+        "local"
+        if os.environ.get("APP_ENV", "production").strip().casefold() == "development"
+        else "provider"
+    )
+    mode = os.environ.get("ORDER_NOTIFICATION_MODE", default_mode).strip().casefold()
+    if mode not in {"local", "provider"}:
+        raise RuntimeError("ORDER_NOTIFICATION_MODE must be 'local' or 'provider'.")
+    return mode
+
+
+async def _read_cabinet_image(request: Request) -> tuple[bytes, str]:
+    content_length = request.headers.get("content-length")
+    if content_length and content_length.isdigit() and int(content_length) > 5 * 1024 * 1024:
+        raise HTTPException(
+            status_code=413,
+            detail="Medicine pack photos must be no larger than 5 MB.",
+        )
+    chunks = bytearray()
+    async for chunk in request.stream():
+        if len(chunks) + len(chunk) > 5 * 1024 * 1024:
+            raise HTTPException(
+                status_code=413,
+                detail="Medicine pack photos must be no larger than 5 MB.",
+            )
+        chunks.extend(chunk)
+    media_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+    image = bytes(chunks)
+    _validate_cabinet_image(image, media_type)
+    return image, media_type
+
+
+@app.get("/api/medicine-cabinet/capabilities")
+def medicine_cabinet_capabilities(
+    user: Annotated[AuthenticatedUser, Depends(require_customer)],
+    db: Session = Depends(get_customer_db),
+) -> dict[str, Any]:
+    require_feature("medicine_cabinet")
+    _require_customer_consent(db, user, "medicine_cabinet")
+    try:
+        validate_keyring()
+        photo_storage_available = True
+    except PrescriptionEncryptionError:
+        photo_storage_available = False
+    photo_consent = db.get(CustomerConsent, (user.uid, "medicine_cabinet_photo"))
+    return {
+        "photo_storage_available": photo_storage_available,
+        "photo_consent_granted": bool(
+            photo_consent and photo_consent.consented and photo_consent.revoked_at is None
+        ),
+        "ocr_available": shutil.which("tesseract") is not None,
+        "ocr_mode": "local_tesseract",
+        "expiry_notifications": "in_app_when_cabinet_is_opened",
+        "order_notifications": (
+            "store_dashboard_and_configured_email"
+            if _order_notification_mode() == "provider"
+            else "store_dashboard_only"
+        ),
+        "sms_available": False,
+        "push_available": False,
+    }
+
+
+@app.put("/api/medicine-cabinet/{item_id}/photo")
+async def save_medicine_cabinet_photo(
+    item_id: int,
+    request: Request,
+    user: Annotated[AuthenticatedUser, Depends(require_customer)],
+    db: Session = Depends(get_customer_db),
+) -> dict[str, Any]:
+    require_feature("medicine_cabinet")
+    _require_customer_consent(db, user, "medicine_cabinet")
+    _require_customer_consent(db, user, "medicine_cabinet_photo")
+    image, media_type = await _read_cabinet_image(request)
+    try:
+        validate_keyring()
+        item = db.scalar(
+            select(MedicineCabinetItem).where(
+                MedicineCabinetItem.id == item_id,
+                MedicineCabinetItem.subject_uid == (user.actor_uid or user.uid),
+            )
+        )
+        if item is None:
+            raise HTTPException(status_code=404, detail="Medicine cabinet item not found.")
+        associated_data = f"medicine-cabinet-photo:{user.actor_uid or user.uid}:{item_id}".encode()
+        key_version, encrypted_image = encrypt_bytes(image, associated_data)
+    except PrescriptionEncryptionError as error:
+        raise HTTPException(
+            status_code=503,
+            detail="Encrypted photo storage is not configured.",
+        ) from error
+    photo = db.scalar(
+        select(MedicineCabinetPhoto).where(
+            MedicineCabinetPhoto.item_id == item_id,
+            MedicineCabinetPhoto.subject_uid == (user.actor_uid or user.uid),
+        )
+    )
+    if photo is None:
+        photo = MedicineCabinetPhoto(
+            item_id=item_id,
+            subject_uid=user.actor_uid or user.uid,
+            media_type=media_type,
+            encryption_key_version=key_version,
+            encrypted_image=encrypted_image,
+        )
+        db.add(photo)
+    else:
+        photo.media_type = media_type
+        photo.encryption_key_version = key_version
+        photo.encrypted_image = encrypted_image
+    _audit_customer_event(
+        db,
+        user,
+        "medicine_cabinet_photo.saved",
+        "medicine_cabinet_photo",
+        str(item_id),
+    )
+    db.commit()
+    return {"item_id": item_id, "photo_available": True, "encrypted": True}
+
+
+@app.get("/api/medicine-cabinet/{item_id}/photo")
+def get_medicine_cabinet_photo(
+    item_id: int,
+    user: Annotated[AuthenticatedUser, Depends(require_customer)],
+    db: Session = Depends(get_customer_db),
+) -> Response:
+    require_feature("medicine_cabinet")
+    _require_customer_consent(db, user, "medicine_cabinet")
+    _require_customer_consent(db, user, "medicine_cabinet_photo")
+    photo = db.scalar(
+        select(MedicineCabinetPhoto).where(
+            MedicineCabinetPhoto.item_id == item_id,
+            MedicineCabinetPhoto.subject_uid == (user.actor_uid or user.uid),
+        )
+    )
+    if photo is None:
+        raise HTTPException(status_code=404, detail="Medicine cabinet photo not found.")
+    associated_data = f"medicine-cabinet-photo:{user.actor_uid or user.uid}:{item_id}".encode()
+    try:
+        image = decrypt_bytes(
+            photo.encrypted_image,
+            associated_data,
+            photo.encryption_key_version,
+        )
+    except PrescriptionEncryptionError as error:
+        raise HTTPException(
+            status_code=503,
+            detail="The medicine photo could not be decrypted with the configured keyring.",
+        ) from error
+    _audit_customer_event(
+        db,
+        user,
+        "medicine_cabinet_photo.viewed",
+        "medicine_cabinet_photo",
+        str(item_id),
+    )
+    db.commit()
+    return Response(
+        content=image,
+        media_type=photo.media_type,
+        headers={
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+@app.delete("/api/medicine-cabinet/{item_id}/photo", status_code=status.HTTP_204_NO_CONTENT)
+def delete_medicine_cabinet_photo(
+    item_id: int,
+    user: Annotated[AuthenticatedUser, Depends(require_customer)],
+    db: Session = Depends(get_customer_db),
+) -> Response:
+    require_feature("medicine_cabinet")
+    _require_customer_consent(db, user, "medicine_cabinet")
+    photo = db.scalar(
+        select(MedicineCabinetPhoto).where(
+            MedicineCabinetPhoto.item_id == item_id,
+            MedicineCabinetPhoto.subject_uid == (user.actor_uid or user.uid),
+        )
+    )
+    if photo is None:
+        raise HTTPException(status_code=404, detail="Medicine cabinet photo not found.")
+    _audit_customer_event(
+        db,
+        user,
+        "medicine_cabinet_photo.deleted",
+        "medicine_cabinet_photo",
+        str(item_id),
+    )
+    db.delete(photo)
+    db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@app.post("/api/medicine-cabinet/ocr")
+async def recognize_medicine_cabinet_photo(
+    request: Request,
+    user: Annotated[AuthenticatedUser, Depends(require_customer)],
+    db: Session = Depends(get_customer_db),
+) -> dict[str, Any]:
+    require_feature("medicine_cabinet")
+    _require_customer_consent(db, user, "medicine_cabinet")
+    _require_customer_consent(db, user, "medicine_cabinet_photo")
+    image, _media_type = await _read_cabinet_image(request)
+    tesseract = shutil.which("tesseract")
+    if not tesseract:
+        raise HTTPException(
+            status_code=503,
+            detail="Local OCR is unavailable. Install Tesseract on the API host.",
+        )
+    try:
+        result = subprocess.run(
+            [tesseract, "stdin", "stdout", "-l", "eng", "--psm", "6"],
+            input=image,
+            capture_output=True,
+            check=False,
+            timeout=30,
+        )
+    except subprocess.TimeoutExpired as error:
+        raise HTTPException(status_code=504, detail="Local OCR timed out; enter details manually.") from error
+    if result.returncode != 0:
+        raise HTTPException(status_code=422, detail="Local OCR could not read this photo; enter details manually.")
+    try:
+        extracted_text = result.stdout.decode("utf-8").strip()[:10000]
+    except UnicodeDecodeError as error:
+        raise HTTPException(status_code=422, detail="Local OCR returned invalid text; enter details manually.") from error
+    _audit_customer_event(
+        db,
+        user,
+        "medicine_cabinet_photo.ocr_requested",
+        "medicine_cabinet_photo",
+    )
+    db.commit()
+    return {
+        "text": extracted_text,
+        "requires_manual_confirmation": True,
+        "provider": "local_tesseract",
+    }
+
+
+@app.delete("/api/medicine-cabinet/{item_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_cabinet_item(
+    item_id: int,
+    user: Annotated[AuthenticatedUser, Depends(require_customer)],
+    db: Session = Depends(get_customer_db),
+) -> Response:
+    require_feature("medicine_cabinet")
+    _require_customer_consent(db, user, "medicine_cabinet")
+    row = db.scalar(
+        select(MedicineCabinetItem).where(
+            MedicineCabinetItem.id == item_id,
+            MedicineCabinetItem.subject_uid == (user.actor_uid or user.uid),
+        )
+    )
+    if row is None:
+        raise HTTPException(status_code=404, detail="Medicine cabinet item not found.")
+    photo = db.scalar(
+        select(MedicineCabinetPhoto).where(
+            MedicineCabinetPhoto.item_id == row.id,
+            MedicineCabinetPhoto.subject_uid == (user.actor_uid or user.uid),
+        )
+    )
+    if photo is not None:
+        _audit_customer_event(
+            db,
+            user,
+            "medicine_cabinet_photo.deleted_with_item",
+            "medicine_cabinet_photo",
+            str(row.id),
+        )
+    _audit_customer_event(
+        db,
+        user,
+        "medicine_cabinet_item.deleted",
+        "medicine_cabinet_item",
+        str(row.id),
+    )
+    db.delete(row)
+    db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @app.get("/api/emergency-card")
@@ -4639,6 +5634,7 @@ def accept_staff_invitation(
     user: Annotated[AuthenticatedUser, Depends(get_verified_user)],
     db: Session = Depends(get_db),
 ) -> dict[str, str]:
+    require_staging_synthetic_identity(user)
     if user.role != "owner":
         raise HTTPException(status_code=403, detail="This account is already assigned to a store.")
 
@@ -4856,6 +5852,122 @@ def create_medicine(
     return _jsonable_medicine(medicine)
 
 
+async def _read_product_image_upload(request: Request) -> tuple[bytes, str]:
+    content_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+    if content_type not in PRODUCT_IMAGE_TYPES:
+        raise HTTPException(
+            status_code=415,
+            detail="Choose a JPEG, PNG, or WebP product photo.",
+        )
+    try:
+        content_length = int(request.headers.get("content-length", "0"))
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail="Invalid product photo size.") from error
+    if content_length > MAX_PRODUCT_IMAGE_BYTES:
+        raise HTTPException(status_code=413, detail="Product photos must be no larger than 5 MB.")
+
+    content = bytearray()
+    async for chunk in request.stream():
+        content.extend(chunk)
+        if len(content) > MAX_PRODUCT_IMAGE_BYTES:
+            raise HTTPException(status_code=413, detail="Product photos must be no larger than 5 MB.")
+    if not content:
+        raise HTTPException(status_code=422, detail="Choose a non-empty product photo.")
+    return bytes(content), content_type
+
+
+@app.put("/api/medicines/{medicine_id}/image")
+async def upload_medicine_image(
+    medicine_id: int,
+    request: Request,
+    user: Annotated[AuthenticatedUser, Depends(require_owner)],
+    db: Session = Depends(get_tenant_db),
+) -> dict[str, Any]:
+    if user.role != "owner":
+        raise HTTPException(status_code=403, detail="Only the store owner can upload public product photos.")
+    medicine = db.scalar(
+        select(Medicine)
+        .where(Medicine.owner_id == user.uid, Medicine.id == medicine_id)
+        .with_for_update()
+    )
+    if medicine is None:
+        raise HTTPException(status_code=404, detail="Medicine not found.")
+    if not medicine.public_listed:
+        raise HTTPException(
+            status_code=409,
+            detail="List this medicine in the public store before adding its product photo.",
+        )
+
+    image_data, content_type = await _read_product_image_upload(request)
+    try:
+        normalized_image = normalize_product_image(image_data, content_type)
+    except ProductImageValidationError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    try:
+        new_object_name = save_product_image(user.uid, medicine_id, normalized_image)
+    except ProductImageStorageError as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+
+    previous_object_name = medicine.image_object_name
+    medicine.image_object_name = new_object_name
+    _audit(db, user.uid, user.actor_uid or user.uid, "medicine.image.uploaded", "medicines", 1)
+    try:
+        db.commit()
+    except SQLAlchemyError as error:
+        db.rollback()
+        try:
+            delete_product_image(new_object_name)
+        except ProductImageStorageError:
+            logger.exception("Could not clean up an uncommitted medicine image for medicine %s", medicine_id)
+        raise HTTPException(
+            status_code=503,
+            detail="The product photo was uploaded, but its inventory record could not be saved. Check the store API before retrying.",
+        ) from error
+
+    result = _jsonable_medicine(medicine)
+    if previous_object_name and previous_object_name != new_object_name:
+        try:
+            delete_product_image(previous_object_name)
+        except ProductImageStorageError:
+            logger.exception("Could not remove replaced medicine image for medicine %s", medicine_id)
+            result["image_cleanup_warning"] = (
+                "The new product photo was saved, but the previous photo could not be removed from cloud storage."
+            )
+    return result
+
+
+@app.delete("/api/medicines/{medicine_id}/image")
+def delete_medicine_image(
+    medicine_id: int,
+    user: Annotated[AuthenticatedUser, Depends(require_owner)],
+    db: Session = Depends(get_tenant_db),
+) -> dict[str, Any]:
+    if user.role != "owner":
+        raise HTTPException(status_code=403, detail="Only the store owner can remove public product photos.")
+    medicine = db.scalar(
+        select(Medicine)
+        .where(Medicine.owner_id == user.uid, Medicine.id == medicine_id)
+        .with_for_update()
+    )
+    if medicine is None:
+        raise HTTPException(status_code=404, detail="Medicine not found.")
+    previous_object_name = medicine.image_object_name
+    medicine.image_object_name = None
+    _audit(db, user.uid, user.actor_uid or user.uid, "medicine.image.deleted", "medicines", 1)
+    db.commit()
+
+    result = _jsonable_medicine(medicine)
+    if previous_object_name:
+        try:
+            delete_product_image(previous_object_name)
+        except ProductImageStorageError:
+            logger.exception("Could not remove medicine image for medicine %s", medicine_id)
+            result["image_cleanup_warning"] = (
+                "The photo was removed from the listing, but could not be deleted from cloud storage."
+            )
+    return result
+
+
 @app.put("/api/medicines/{medicine_id}")
 def update_medicine(
     medicine_id: int,
@@ -4870,6 +5982,17 @@ def update_medicine(
     )
     if medicine is None:
         raise HTTPException(status_code=404, detail="Medicine not found.")
+    if user.role == "staff" and (
+        body.public_listed != medicine.public_listed
+        or body.prescription_required != medicine.prescription_required
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="Only the store owner can change public listings or prescription requirements.",
+        )
+    image_to_remove = medicine.image_object_name if not body.public_listed else None
+    if image_to_remove:
+        medicine.image_object_name = None
     for key, value in body.model_dump(exclude={"label_information"}).items():
         setattr(medicine, key, value)
     if "label_information" in body.model_fields_set:
@@ -4880,7 +6003,16 @@ def update_medicine(
         )
     _audit(db, user.uid, user.actor_uid or user.uid, "medicine.updated", "medicines", 1)
     db.commit()
-    return _jsonable_medicine(medicine)
+    result = _jsonable_medicine(medicine)
+    if image_to_remove:
+        try:
+            delete_product_image(image_to_remove)
+        except ProductImageStorageError:
+            logger.exception("Could not remove unlisted medicine image for medicine %s", medicine_id)
+            result["image_cleanup_warning"] = (
+                "The medicine was unlisted, but its product photo could not be removed from cloud storage."
+            )
+    return result
 
 
 @app.delete("/api/medicines/{medicine_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -4889,6 +6021,8 @@ def delete_medicine(
     user: Annotated[AuthenticatedUser, Depends(require_owner)],
     db: Session = Depends(get_tenant_db),
 ) -> Response:
+    if user.role != "owner":
+        raise HTTPException(status_code=403, detail="Only the store owner can remove medicines.")
     medicine = db.scalar(
         select(Medicine)
         .where(Medicine.owner_id == user.uid, Medicine.id == medicine_id)
@@ -4896,6 +6030,14 @@ def delete_medicine(
     )
     if medicine is None:
         raise HTTPException(status_code=404, detail="Medicine not found.")
+    if medicine.image_object_name:
+        try:
+            delete_product_image(medicine.image_object_name)
+        except ProductImageStorageError as error:
+            raise HTTPException(
+                status_code=503,
+                detail="The medicine was not removed because its public product photo could not be deleted.",
+            ) from error
     db.delete(medicine)
     _audit(db, user.uid, user.actor_uid or user.uid, "medicine.deleted", "medicines", 1)
     db.commit()

@@ -1,0 +1,197 @@
+.phone-verification-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  display: grid;
+  place-items: center;
+  overflow: auto;
+  padding: 20px;
+  background: rgb(20 31 25 / 58%);
+}
+
+.phone-verification-dialog {
+  position: relative;
+  width: min(100%, 440px);
+  max-height: calc(100dvh - 40px);
+  overflow: auto;
+  padding: 28px;
+  border: 1px solid #dfe9e3;
+  border-radius: 18px;
+  background: #fff;
+  color: #23332a;
+  box-shadow: 0 24px 72px rgb(16 35 25 / 24%);
+}
+
+.phone-verification-close {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  width: 44px;
+  height: 44px;
+  border: 0;
+  border-radius: 12px;
+  background: #f0f6f2;
+  color: #314b3a;
+  font-size: 26px;
+  cursor: pointer;
+}
+
+.phone-verification-eyebrow {
+  margin: 0 0 7px;
+  color: #0f766e;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 1px;
+}
+
+.phone-verification-dialog h2 {
+  margin: 0 48px 8px 0;
+  font-size: 23px;
+}
+
+.phone-verification-description,
+.phone-verification-note {
+  color: #53645a;
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+.phone-verification-dialog form {
+  display: grid;
+  gap: 10px;
+  margin-top: 20px;
+}
+
+.phone-verification-dialog label {
+  color: #31443a;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.phone-verification-dialog input {
+  width: 100%;
+  min-height: 48px;
+  padding: 10px 12px;
+  border: 1px solid #9aaca0;
+  border-radius: 10px;
+  background: #fff;
+  color: #1e3026;
+  font: inherit;
+}
+
+.phone-verification-dialog input:focus-visible,
+.phone-verification-dialog button:focus-visible {
+  outline: 3px solid #0f766e;
+  outline-offset: 2px;
+}
+
+.phone-verification-captcha {
+  min-height: 80px;
+  overflow: hidden;
+}
+
+.phone-verification-submit,
+.phone-verification-resend {
+  min-height: 48px;
+  border-radius: 10px;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.phone-verification-submit {
+  border: 1px solid #0f766e;
+  background: #0f766e;
+  color: #fff;
+}
+
+.phone-verification-submit:disabled,
+.phone-verification-resend:disabled {
+  cursor: wait;
+  opacity: .65;
+}
+
+.phone-verification-resend {
+  border: 1px solid #b5c8bb;
+  background: #f6faf7;
+  color: #315444;
+}
+
+.phone-verification-error,
+.phone-verification-message,
+.phone-verification-status {
+  padding: 11px 12px;
+  border-radius: 10px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.phone-verification-error {
+  background: #fff0ef;
+  color: #8d2923;
+}
+
+.phone-verification-message,
+.phone-verification-status {
+  background: #edf7f1;
+  color: #21563c;
+}
+
+.phone-verification-note {
+  margin: 18px 0 0;
+  font-size: 12px;
+}
+
+.phone-otp-signin-link {
+  width: 100%;
+  min-height: 44px;
+  margin-top: 12px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #0f766e;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.phone-otp-signin-link:disabled {
+  cursor: not-allowed;
+  opacity: .6;
+}
+
+.dark-theme .phone-verification-dialog {
+  border-color: #3b5044;
+  background: #1b2923;
+  color: #f0f5f0;
+}
+
+.dark-theme .phone-verification-description,
+.dark-theme .phone-verification-note,
+.dark-theme .phone-verification-dialog label {
+  color: #c1d0c6;
+}
+
+.dark-theme .phone-verification-dialog input {
+  border-color: #607466;
+  background: #142019;
+  color: #f0f5f0;
+}
+
+.dark-theme .phone-verification-close,
+.dark-theme .phone-verification-resend {
+  border-color: #52685a;
+  background: #243a2d;
+  color: #d3e3d8;
+}
+
+.dark-theme .phone-otp-signin-link {
+  color: #5dd2c4;
+}
+
+@media (max-width: 520px) {
+  .phone-verification-dialog {
+    padding: 24px 20px;
+    border-radius: 16px;
+  }
+}

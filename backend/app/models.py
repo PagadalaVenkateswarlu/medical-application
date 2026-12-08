@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 
 from sqlalchemy import (
@@ -11,6 +11,7 @@ from sqlalchemy import (
     CheckConstraint,
     Computed,
     DateTime,
+    Date,
     ForeignKey,
     ForeignKeyConstraint,
     Float,
@@ -117,6 +118,7 @@ class Medicine(Base):
         Boolean, nullable=False, default=False, server_default=text("false")
     )
     label_information: Mapped[dict | None] = mapped_column(JSONB)
+    image_object_name: Mapped[str | None] = mapped_column(String(512))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
@@ -585,13 +587,153 @@ class HealthReading(Base):
 
 class MedicineCabinetItem(Base):
     __tablename__ = "medicine_cabinet_items"
-    __table_args__ = (Index("ix_medicine_cabinet_subject", "subject_uid", "expiry_date"),)
+    __table_args__ = (
+        Index("ix_medicine_cabinet_subject", "subject_uid", "expiry_date"),
+        CheckConstraint("quantity IS NULL OR quantity > 0", name="ck_medicine_cabinet_quantity"),
+        CheckConstraint(
+            "pack_condition IS NULL OR pack_condition IN ('sealed','opened')",
+            name="ck_medicine_cabinet_pack_condition",
+        ),
+        CheckConstraint(
+            "storage_type IS NULL OR storage_type IN ('ambient','refrigerated')",
+            name="ck_medicine_cabinet_storage_type",
+        ),
+    )
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
     subject_uid: Mapped[str] = mapped_column(String(128), nullable=False)
     medicine_name: Mapped[str] = mapped_column(String(160), nullable=False)
     strength: Mapped[str | None] = mapped_column(String(80))
     expiry_date: Mapped[str] = mapped_column(String(10), nullable=False)
+    quantity: Mapped[int | None] = mapped_column(Integer)
+    pack_condition: Mapped[str | None] = mapped_column(String(16))
+    storage_type: Mapped[str | None] = mapped_column(String(20))
+    batch_number: Mapped[str | None] = mapped_column(String(80))
+    is_controlled: Mapped[bool | None] = mapped_column(Boolean)
+    is_injectable: Mapped[bool | None] = mapped_column(Boolean)
+    prescription_required: Mapped[bool | None] = mapped_column(Boolean)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class MedicineCabinetPhoto(Base):
+    __tablename__ = "medicine_cabinet_photos"
+
+    item_id: Mapped[int] = mapped_column(
+        ForeignKey("medicine_cabinet_items.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    subject_uid: Mapped[str] = mapped_column(String(128), nullable=False)
+    media_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    encryption_key_version: Mapped[str] = mapped_column(String(64), nullable=False)
+    encrypted_image: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    uploaded_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class MedicineRecall(Base):
+    __tablename__ = "medicine_recalls"
+    __table_args__ = (
+        CheckConstraint("country_code ~ '^[A-Z]{2}$'", name="ck_medicine_recalls_country_code"),
+        Index("ix_medicine_recalls_active_country_name", "is_active", "country_code", "medicine_name"),
+    )
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    country_code: Mapped[str] = mapped_column(String(2), nullable=False, server_default="IN")
+    medicine_name: Mapped[str] = mapped_column(String(160), nullable=False)
+    manufacturer: Mapped[str | None] = mapped_column(String(120))
+    batch_number: Mapped[str | None] = mapped_column(String(80))
+    recall_reason: Mapped[str] = mapped_column(String(500), nullable=False)
+    source_title: Mapped[str] = mapped_column(String(180), nullable=False)
+    source_url: Mapped[str] = mapped_column(String(2048), nullable=False)
+    effective_date: Mapped[date | None] = mapped_column(Date)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
+    created_by: Mapped[str] = mapped_column(String(128), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class MedicineRecallAuditEvent(Base):
+    __tablename__ = "medicine_recall_audit_events"
+    __table_args__ = (
+        CheckConstraint(
+            "action IN ('created','activated','deactivated')",
+            name="ck_medicine_recall_audit_action",
+        ),
+        Index("ix_medicine_recall_audit_recall_created", "recall_id", "created_at"),
+    )
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    recall_id: Mapped[int] = mapped_column(
+        ForeignKey("medicine_recalls.id", ondelete="RESTRICT"), nullable=False
+    )
+    actor_uid: Mapped[str] = mapped_column(String(128), nullable=False)
+    action: Mapped[str] = mapped_column(String(24), nullable=False)
+    details: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class ClinicVerificationApplication(Base):
+    __tablename__ = "clinic_verification_applications"
+    __table_args__ = (
+        CheckConstraint(
+            "business_type IN ('clinic','pharmacy')",
+            name="ck_clinic_verification_business_type",
+        ),
+        CheckConstraint(
+            "status IN ('submitted','mock_approved','mock_rejected')",
+            name="ck_clinic_verification_status",
+        ),
+        CheckConstraint(
+            "document_media_type IN ('application/pdf','image/jpeg','image/png')",
+            name="ck_clinic_verification_media_type",
+        ),
+        CheckConstraint(
+            "document_size_bytes BETWEEN 1 AND 10485760",
+            name="ck_clinic_verification_document_size",
+        ),
+        Index("ix_clinic_verification_status_submitted", "status", "submitted_at"),
+    )
+
+    store_id: Mapped[str] = mapped_column(
+        ForeignKey("stores.id", ondelete="CASCADE"), primary_key=True
+    )
+    business_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    legal_name: Mapped[str] = mapped_column(String(160), nullable=False)
+    license_number: Mapped[str] = mapped_column(String(80), nullable=False)
+    license_expires_on: Mapped[date] = mapped_column(Date, nullable=False)
+    document_media_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    document_size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
+    mock_document_ref: Mapped[str] = mapped_column(String(36), nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="submitted", server_default="submitted"
+    )
+    review_note: Mapped[str | None] = mapped_column(String(500))
+    reviewed_by: Mapped[str | None] = mapped_column(String(128))
+    submitted_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    is_mock: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=text("true")
+    )
+
+
+class ClinicVerificationAuditEvent(Base):
+    __tablename__ = "clinic_verification_audit_events"
+    __table_args__ = (
+        CheckConstraint(
+            "action IN ('submitted','owner_viewed','mock_approved','mock_rejected')",
+            name="ck_clinic_verification_audit_action",
+        ),
+        Index("ix_clinic_verification_audit_store_created", "store_id", "created_at"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    store_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    actor_uid: Mapped[str] = mapped_column(String(128), nullable=False)
+    action: Mapped[str] = mapped_column(String(24), nullable=False)
+    details: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
 
 
 class EmergencyCard(Base):

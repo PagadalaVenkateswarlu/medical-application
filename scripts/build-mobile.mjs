@@ -1,9 +1,11 @@
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { loadEnv } from 'vite'
+import { assertProductionBuildPolicy } from './production-build-policy.mjs'
 
 const projectRoot = fileURLToPath(new URL('../', import.meta.url))
-const env = loadEnv('production', projectRoot, '')
+const env = { ...loadEnv('production', projectRoot, ''), ...process.env }
+assertProductionBuildPolicy(env)
 
 function requireHttpsOrigin(name, value) {
   if (!value) {

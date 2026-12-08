@@ -1,0 +1,374 @@
+.platform-admin-page {
+  display: grid;
+  gap: 24px;
+  max-width: 1120px;
+  margin: 0 auto;
+  color: #23313a;
+}
+
+.platform-admin-heading,
+.platform-admin-record-top,
+.platform-admin-section-title,
+.platform-admin-form-actions {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.platform-admin-heading h1 {
+  margin: 6px 0;
+  font-size: clamp(1.7rem, 3vw, 2.2rem);
+}
+
+.platform-admin-heading p,
+.platform-admin-section-title p {
+  margin: 0;
+  color: #687780;
+}
+
+.platform-admin-warning,
+.platform-admin-empty,
+.platform-admin-form,
+.platform-admin-section {
+  border: 1px solid #dfe8e7;
+  border-radius: 16px;
+  background: #fff;
+  padding: 22px;
+}
+
+.platform-admin-warning {
+  border-color: #e4d8b8;
+  background: #fffaf0;
+}
+
+.platform-admin-warning p {
+  margin: 7px 0 0;
+  color: #625744;
+  line-height: 1.55;
+}
+
+.platform-admin-section-title {
+  margin-bottom: 18px;
+}
+
+.platform-admin-section-title h2 {
+  margin: 0 0 5px;
+  font-size: 1.1rem;
+}
+
+.platform-admin-country-filter {
+  display: grid;
+  min-width: 150px;
+  gap: 6px;
+  color: #34434c;
+  font-size: .82rem;
+  font-weight: 650;
+}
+
+.platform-admin-country-filter input {
+  min-height: 44px;
+  border: 1px solid #ccd8d8;
+  border-radius: 9px;
+  padding: 8px 10px;
+  font: inherit;
+}
+
+.platform-admin-form {
+  display: grid;
+  gap: 18px;
+}
+
+.platform-admin-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.platform-admin-fields label {
+  display: grid;
+  gap: 7px;
+  color: #34434c;
+  font-size: .9rem;
+  font-weight: 650;
+}
+
+.platform-admin-fields label span {
+  color: #78868d;
+  font-weight: 400;
+}
+
+.platform-admin-fields input,
+.platform-admin-fields textarea {
+  width: 100%;
+  min-height: 44px;
+  border: 1px solid #ccd8d8;
+  border-radius: 9px;
+  background: #fff;
+  padding: 10px 12px;
+  color: #23313a;
+  font: inherit;
+}
+
+.platform-admin-fields textarea {
+  resize: vertical;
+}
+
+.platform-admin-fields input:focus,
+.platform-admin-fields textarea:focus {
+  border-color: #0f766e;
+  outline: 3px solid rgb(15 118 110 / 16%);
+}
+
+.platform-admin-wide {
+  grid-column: 1 / -1;
+}
+
+.platform-admin-records {
+  display: grid;
+  gap: 12px;
+}
+
+.platform-admin-record {
+  border: 1px solid #e3e9e9;
+  border-radius: 12px;
+  padding: 18px;
+}
+
+.platform-admin-record-top {
+  align-items: center;
+}
+
+.platform-admin-record h3 {
+  margin: 9px 0 0;
+  font-size: 1.1rem;
+}
+
+.platform-admin-record > p {
+  margin: 12px 0;
+  color: #52616a;
+  line-height: 1.5;
+}
+
+.platform-admin-status {
+  display: inline-flex;
+  border-radius: 999px;
+  background: #f0f1f1;
+  padding: 4px 9px;
+  color: #5e686d;
+  font-size: .75rem;
+  font-weight: 700;
+}
+
+.platform-admin-status.is-active {
+  background: #e0f2ed;
+  color: #0f625c;
+}
+
+.platform-admin-details {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin: 0 0 12px;
+}
+
+.platform-admin-details div {
+  min-width: 0;
+}
+
+.platform-admin-details dt {
+  color: #78868d;
+  font-size: .75rem;
+}
+
+.platform-admin-details dd {
+  margin: 3px 0 0;
+  overflow-wrap: anywhere;
+  font-size: .87rem;
+}
+
+.platform-admin-record a {
+  color: #0f766e;
+  overflow-wrap: anywhere;
+}
+
+.platform-admin-record small {
+  display: block;
+  margin-top: 9px;
+  color: #78868d;
+}
+
+.platform-admin-audit {
+  display: grid;
+}
+
+.platform-admin-audit-row {
+  display: grid;
+  grid-template-columns: minmax(120px, .7fr) minmax(140px, 1fr) minmax(180px, 1.2fr);
+  gap: 12px;
+  align-items: center;
+  border-top: 1px solid #edf0f0;
+  padding: 12px 0;
+  font-size: .87rem;
+}
+
+.platform-admin-audit-row:first-child {
+  border-top: 0;
+}
+
+.platform-admin-audit-row small {
+  color: #78868d;
+  overflow-wrap: anywhere;
+}
+
+.platform-admin-empty {
+  color: #52616a;
+}
+
+.platform-admin-empty p,
+.platform-admin-loading {
+  margin-bottom: 0;
+  color: #687780;
+}
+
+.platform-admin-form-actions {
+  justify-content: flex-end;
+}
+
+.clinic-verification-admin {
+  display: grid;
+  gap: 16px;
+}
+
+.clinic-verification-admin .platform-admin-warning {
+  margin: 0;
+}
+
+.clinic-verification-admin .platform-admin-section-title {
+  margin-bottom: 0;
+}
+
+.clinic-verification-filter {
+  display: grid;
+  width: min(100%, 280px);
+  gap: 6px;
+  color: #34434c;
+  font-size: .82rem;
+  font-weight: 650;
+}
+
+.clinic-verification-filter select,
+.clinic-verification-review-actions textarea {
+  min-height: 44px;
+  border: 1px solid #ccd8d8;
+  border-radius: 9px;
+  background: #fff;
+  padding: 10px 12px;
+  color: #23313a;
+  font: inherit;
+}
+
+.clinic-verification-records {
+  display: grid;
+  gap: 12px;
+}
+
+.clinic-verification-record {
+  border: 1px solid #e3e9e9;
+  border-radius: 12px;
+  padding: 18px;
+}
+
+.clinic-verification-record h3 {
+  margin: 9px 0 0;
+}
+
+.clinic-verification-mock-badge {
+  border-radius: 999px;
+  background: #fff2cc;
+  padding: 6px 10px;
+  color: #6b4c00;
+  font-size: .75rem;
+  font-weight: 800;
+}
+
+.clinic-verification-details {
+  margin-top: 16px;
+}
+
+.clinic-verification-admin-note {
+  color: #52616a;
+}
+
+.clinic-verification-review-actions {
+  display: grid;
+  gap: 12px;
+  margin-top: 14px;
+}
+
+.clinic-verification-review-actions textarea {
+  width: 100%;
+  resize: vertical;
+}
+
+.clinic-verification-review-actions > div {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.clinic-verification-audit {
+  border-top: 1px solid #e3e9e9;
+  padding-top: 14px;
+}
+
+.clinic-verification-audit h3 {
+  margin: 0 0 10px;
+  font-size: 1rem;
+}
+
+.clinic-verification-audit-row {
+  display: grid;
+  grid-template-columns: minmax(120px, .7fr) minmax(140px, 1fr) minmax(180px, 1.2fr);
+  gap: 12px;
+  align-items: center;
+  border-top: 1px solid #edf0f0;
+  padding: 10px 0;
+  font-size: .87rem;
+  overflow-wrap: anywhere;
+}
+
+.clinic-verification-audit-row small {
+  color: #78868d;
+}
+
+@media (max-width: 700px) {
+  .platform-admin-heading,
+  .platform-admin-record-top,
+  .platform-admin-section-title {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .platform-admin-fields,
+  .platform-admin-details {
+    grid-template-columns: 1fr;
+  }
+
+  .platform-admin-audit-row {
+    grid-template-columns: 1fr;
+    gap: 4px;
+  }
+
+  .clinic-verification-audit-row {
+    grid-template-columns: 1fr;
+    gap: 4px;
+  }
+
+  .platform-admin-warning,
+  .platform-admin-empty,
+  .platform-admin-form,
+  .platform-admin-section {
+    padding: 16px;
+  }
+}
