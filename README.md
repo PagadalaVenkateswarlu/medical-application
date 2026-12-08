@@ -23,10 +23,6 @@ The India/Andhra Pradesh launch checklist is available at [`/compliance.html`](.
 - Non-root Docker images, HTTPS GKE Ingress scaffold, Workload Identity service accounts, Secret Manager CSI mounts, one-off migration Job, and Cloud Build image pipeline. Cloud Build checks deployment region and rejects enabled development-auth bypass settings before backend tests and image builds.
 - Capacitor Android and iOS project scaffolding that packages the shared React/Vite app, including the customer storefront and owner/staff workspaces with role-based access. The mobile build requires HTTPS API and website origins; native-device authentication, location permission prompts, signing, store disclosures, and app review still need physical-device testing and account-specific setup.
 
-## Guided product tour
-
-The narrated walkthrough of customer and store pages is available from the [Berry-themed video player](./public/demo/index.html). It includes phone and laptop layouts, English captions, and a full-screen option.
-
 The customer purchase-history view is an owner-only, read-only reference built from sales for which the customer agreed to have contact details stored. It does not recommend, preselect, or dispense a repeat medicine; the exact product and current eligibility must be reviewed again for every sale. Do not store diagnoses, prescriptions, or dosage instructions.
 
 Safe AI expansion should stay operational: local or de-identified inventory demand and expiry summaries, with owner opt-in and explicit source data. Keep customer identity, contact, order, and health details out of model requests; do not add diagnosis, treatment, dose, or medicine-substitution features. Any new Vertex AI call needs a documented allowlist, fixed validated output, quotas, monitoring, and a non-AI fallback.
